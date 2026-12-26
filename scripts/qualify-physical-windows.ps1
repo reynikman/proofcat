@@ -53,10 +53,19 @@ if ($Evidence.verdict -ne "SAFE_TO_FORMAT" -or -not $Evidence.safeToFormat) {
 }
 $Git = Get-Command git -ErrorAction SilentlyContinue
 if (-not $Git) {
-    $BundledGit = Join-Path $env:USERPROFILE ".cache\codex-runtimes\codex-primary-runtime\dependencies\native\git\cmd\git.exe"
-    if (Test-Path $BundledGit) { $Git = $BundledGit }
+    throw "git is required for release qualification provenance (refusing commit='unknown')"
 }
-$Commit = if ($Git) { & $Git rev-parse HEAD } else { "unknown" }
+$Commit = (& $Git rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or $Commit -notmatch '^[0-9a-f]{40}$') {
+    throw "Failed to resolve clean 40-hex Git HEAD commit (got '$Commit')"
+}
+$Dirty = (& $Git status --porcelain --untracked-files=no)
+if ($Dirty) {
+    throw "Working tree has uncommitted tracked changes; release qualification requires a clean commit"
+}
+if ($Evidence.gitCommit -and ($Evidence.gitCommit -eq "unknown" -or $Evidence.gitCommit.EndsWith("-dirty") -or -not $Commit.StartsWith($Evidence.gitCommit))) {
+    throw "Evidence gitCommit '$($Evidence.gitCommit)' does not match clean HEAD '$Commit'"
+}
 @($SourceInfo, $NtfsInfo, $ExfatInfo) | ConvertTo-Json -Depth 5 |
     Set-Content -Encoding utf8 (Join-Path $RecordDir "storage-topology.json")
 [pscustomobject]@{

@@ -11,12 +11,15 @@
 //! If interrupted at any point, only the .tmp file remains, which is
 //! automatically cleaned up on recovery.
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use filetime::{set_file_handle_times, FileTime};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[cfg(target_os = "macos")]
 fn full_sync_macos(file: &std::fs::File) -> Result<()> {
@@ -103,32 +106,87 @@ pub struct AtomicWriter {
 }
 
 impl AtomicWriter {
-    /// Create a new atomic writer. The file will be written to `path.tmp`
-    /// and renamed to `path` on successful finalization.
+    /// Create a new atomic writer using a unique exclusive temporary file
+    /// (`.proofcat-<pid>-<seq>.tmp`) and rename to `final_path` on finalize.
     pub async fn new(final_path: &Path) -> Result<Self> {
-        let temp_path = Self::temp_path_for(final_path);
+        Self::new_inner(None, final_path).await
+    }
 
-        // Ensure parent directory exists
-        if let Some(parent) = temp_path
+    /// Create an atomic writer strictly confined under `dest_root`: refuses
+    /// symlink/reparse ancestors, path traversal outside `dest_root`, and
+    /// pre-existing symlink targets.
+    pub async fn new_confined(dest_root: &Path, final_path: &Path) -> Result<Self> {
+        Self::new_inner(Some(dest_root), final_path).await
+    }
+
+    async fn new_inner(dest_root: Option<&Path>, final_path: &Path) -> Result<Self> {
+        if let Some(root) = dest_root {
+            crate::offload::timestamps::verify_confined_path(root, final_path)
+                .with_context(|| format!("Destination path escapes root: {:?}", final_path))?;
+        } else if std::fs::symlink_metadata(final_path)
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+        {
+            bail!(
+                "Refusing to overwrite symbolic link destination: {:?}",
+                final_path
+            );
+        }
+
+        // Ensure parent directory exists, checking confinement before and after creation
+        if let Some(parent) = final_path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
         {
-            fs::create_dir_all(parent)
-                .await
-                .with_context(|| format!("Failed to create parent directory: {:?}", parent))?;
+            if let Some(root) = dest_root {
+                crate::offload::timestamps::create_confined_dir_all(root, parent).with_context(
+                    || format!("Failed to create confined parent directory: {:?}", parent),
+                )?;
+            } else {
+                fs::create_dir_all(parent)
+                    .await
+                    .with_context(|| format!("Failed to create parent directory: {:?}", parent))?;
+            }
         }
 
-        let file = fs::File::create(&temp_path)
-            .await
-            .with_context(|| format!("Failed to create temp file: {:?}", temp_path))?;
+        if let Some(root) = dest_root {
+            crate::offload::timestamps::verify_confined_path(root, final_path)
+                .with_context(|| format!("Destination path escapes root: {:?}", final_path))?;
+        }
 
-        Ok(Self {
-            temp_path,
-            final_path: final_path.to_path_buf(),
-            file: Some(file),
-            bytes_written: 0,
-            finalized: false,
-        })
+        let mut last_err = None;
+        for _ in 0..16 {
+            let temp_path = Self::unique_temp_path_for(final_path);
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp_path)
+                .await
+            {
+                Ok(file) => {
+                    return Ok(Self {
+                        temp_path,
+                        final_path: final_path.to_path_buf(),
+                        file: Some(file),
+                        bytes_written: 0,
+                        finalized: false,
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    last_err = Some(error);
+                    continue;
+                }
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!("Failed to exclusively create temp file: {:?}", temp_path)
+                    });
+                }
+            }
+        }
+        Err(anyhow::anyhow!(
+            "Failed to allocate unique temp file for {:?}: {:?}",
+            final_path,
+            last_err
+        ))
     }
 
     /// Write a chunk of data to the temporary file
@@ -148,14 +206,25 @@ impl AtomicWriter {
     /// This is the point of no return — after this call succeeds,
     /// the file is guaranteed to be complete and correctly named.
     pub async fn finalize(self) -> Result<()> {
-        self.finalize_with_mtime(None).await
+        self.finalize_with_times(None, None).await.map(|_| ())
     }
 
-    /// Finalize the atomic write and preserve the source modification time.
-    /// The timestamp is set on the temp file handle before the sole durable
-    /// sync, so it moves atomically with the final rename. Its failure is an
-    /// operator-visible warning, never a data-integrity failure.
-    pub async fn finalize_with_mtime(mut self, source_modified: Option<SystemTime>) -> Result<()> {
+    /// Finalize the atomic write and preserve the source's original clock.
+    ///
+    /// The modification time is set on the temp file handle before the sole
+    /// durable sync, so it moves atomically with the final rename. The creation
+    /// time is set afterwards, on the final path: on Windows, replacing an
+    /// existing name can hand the new file the old one's creation time (file
+    /// tunneling), which would silently undo a value written before the rename.
+    ///
+    /// Neither failure is a data-integrity failure — the bytes are durable by
+    /// then — so both are operator-visible warnings and nothing more.
+    pub async fn finalize_with_times(
+        mut self,
+        source_modified: Option<SystemTime>,
+        source_created: Option<SystemTime>,
+    ) -> Result<Vec<String>> {
+        let mut timestamp_errors = Vec::new();
         if let Some(mut file) = self.file.take() {
             // Flush internal buffers
             file.flush().await?;
@@ -168,10 +237,7 @@ impl AtomicWriter {
                     None,
                     Some(FileTime::from_system_time(modified)),
                 ) {
-                    log::warn!(
-                        "Copied {:?}, but could not preserve source mtime: {error}",
-                        self.final_path
-                    );
+                    timestamp_errors.push(format!("modification time: {error}"));
                 }
             }
             std_file.sync_all()?;
@@ -186,12 +252,31 @@ impl AtomicWriter {
         }
 
         replace_file(&self.temp_path, &self.final_path).await?;
+        // One path-level syscall on a file this thread just synced — the same
+        // inline-blocking bargain `sync_all` above already makes.
+        if crate::offload::timestamps::CREATION_TIME_SUPPORTED {
+            if let Some(created) = source_created {
+                if let Err(error) =
+                    crate::offload::timestamps::set_created(&self.final_path, created)
+                {
+                    timestamp_errors.push(format!("creation time: {error}"));
+                }
+            }
+        }
         // The rename itself is metadata. Syncing the containing directory makes
         // the final name durable across a sudden power loss on Unix filesystems.
         sync_parent_directory(&self.final_path).await?;
 
         self.finalized = true;
-        Ok(())
+        if timestamp_errors.is_empty() {
+            Ok(Vec::new())
+        } else {
+            Ok(vec![format!(
+                "Could not preserve timestamps for {}: {}",
+                self.final_path.display(),
+                timestamp_errors.join("; ")
+            )])
+        }
     }
 
     /// Abort the write and clean up the temporary file
@@ -205,11 +290,53 @@ impl AtomicWriter {
         Ok(())
     }
 
-    /// Get the temporary file path for a given final path
+    /// Get the legacy deterministic temporary file path for a given final path
     pub fn temp_path_for(final_path: &Path) -> PathBuf {
         let mut temp = final_path.as_os_str().to_owned();
         temp.push(".tmp");
         PathBuf::from(temp)
+    }
+
+    /// Generate a unique temporary file path for a given final path so two
+    /// writers cannot collide and an attacker cannot pre-create a predictable name.
+    pub fn unique_temp_path_for(final_path: &Path) -> PathBuf {
+        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let mut temp = final_path.as_os_str().to_owned();
+        temp.push(format!(".proofcat-{pid}-{seq}.tmp"));
+        PathBuf::from(temp)
+    }
+
+    /// Clean up only ProofCat-owned temp files belonging to `final_path`
+    /// (both unique `.proofcat-*.tmp` and legacy `.tmp`), never symlinks or
+    /// unrelated files in the same directory.
+    pub fn cleanup_owned_temp_files(final_path: &Path) -> usize {
+        let Some(parent) = final_path.parent() else {
+            return 0;
+        };
+        let Some(file_name) = final_path.file_name().and_then(|n| n.to_str()) else {
+            return 0;
+        };
+        let legacy = format!("{file_name}.tmp");
+        let unique_prefix = format!("{file_name}.proofcat-");
+        let Ok(entries) = std::fs::read_dir(parent) else {
+            return 0;
+        };
+        let mut removed = 0usize;
+        for entry in entries.flatten() {
+            let candidate = entry.path();
+            let Some(name) = candidate.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if (name == legacy || (name.starts_with(&unique_prefix) && name.ends_with(".tmp")))
+                && std::fs::symlink_metadata(&candidate)
+                    .is_ok_and(|meta| meta.file_type().is_file())
+                && std::fs::remove_file(&candidate).is_ok()
+            {
+                removed += 1;
+            }
+        }
+        removed
     }
 
     pub fn bytes_written(&self) -> u64 {

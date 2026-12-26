@@ -1,5 +1,38 @@
 [graph]
 all-features = true
+# ProofCat выпускается только под macOS и Windows (см. матрицу в CI и RELEASE.md).
+# Без этого списка граф считается для всех платформ сразу, и в него попадает
+# Linux-бэкенд Tauri: gtk/gdk/atk/pango и прочие GTK3-биндинги, которые архивированы
+# авторами. Это давало 16 находок вместо 5, причём ни одна из одиннадцати
+# «лишних» не касается того, что мы собираем и подписываем. Гейт был красным
+# месяц и перестал быть сигналом.
+# Начнём выпускать Linux-сборку — вернуть сюда триплет, и предупреждения
+# вернутся сами, без правки правил.
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+]
+
+[advisories]
+# Ниже — не «отключить проверку», а разобранные вручную исключения. Уязвимости
+# (vulnerability) по-прежнему валят сборку: это проверено канарейкой, см.
+# scripts/advisory-canary.sh — она подкладывает крейт с настоящей уязвимостью и
+# требует, чтобы эти же правила её отвергли.
+#
+# Все пять крейтов приходят одной цепочкой и удалить их из ProofCat нельзя:
+#   unic-* -> urlpattern 0.3.0 -> tauri-utils -> tauri
+# Помечены как unmaintained (архив open-i18n/rust-unic), уязвимостей за ними нет.
+# Условие снятия: Tauri перейдёт на urlpattern без unic-* (там ожидается
+# icu_properties / unicode-ident) — тогда эти строки перестанут совпадать
+# и cargo-deny сам сообщит о неиспользуемом исключении.
+ignore = [
+  { id = "RUSTSEC-2025-0075", reason = "unic-char-range: транзитивно из tauri через urlpattern; unmaintained, не уязвимость" },
+  { id = "RUSTSEC-2025-0080", reason = "unic-common: та же цепочка tauri -> urlpattern" },
+  { id = "RUSTSEC-2025-0081", reason = "unic-char-property: та же цепочка tauri -> urlpattern" },
+  { id = "RUSTSEC-2025-0098", reason = "unic-ucd-version: та же цепочка tauri -> urlpattern" },
+  { id = "RUSTSEC-2025-0100", reason = "unic-ucd-ident: та же цепочка tauri -> urlpattern" },
+]
 
 [licenses]
 confidence-threshold = 0.8
@@ -21,7 +54,13 @@ allow = [
 
 [bans]
 multiple-versions = "allow"
+# Смысл запрета — не дать зависимости из crates.io прийти без закреплённой версии.
 wildcards = "deny"
+# offload-core подключён как path-зависимость внутри воркспейса (см. members в
+# корневом Cargo.toml). У path-зависимостей нет версии, и формально это wildcard,
+# но из реестра при этом ничего не тянется — подменить такую зависимость нельзя.
+# Без этой строки гейт падал на собственном крейте проекта.
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"

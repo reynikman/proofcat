@@ -78,7 +78,7 @@ evidence behind it.
 |---|---|
 | What exactly does `SAFE TO FORMAT` mean? | [Safety contract](docs/offload-guarantees.md) |
 | How does the copy and verification pipeline work? | [Technical documentation](docs/TECHNICAL.md) |
-| What happened on real hardware? | [Hardware test report](docs/TEST_REPORT.md) |
+| What happened on real hardware? | [v0.4.0 release record](docs/release-evidence-v0.4.0.md) · [v0.3.0 hardware report](docs/TEST_REPORT.md) |
 | What are the limits and threat boundaries? | [Threat model](docs/threat-model.md) |
 | How does ProofCat compare with established tools? | [Honest comparison](docs/COMPARISON.md) |
 | How can I build or contribute? | [Contributing](CONTRIBUTING.md) |

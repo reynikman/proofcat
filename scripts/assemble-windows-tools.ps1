@@ -1,6 +1,7 @@
 param(
     [string]$FfmpegDir = "",
-    [string]$OutputDir = ""
+    [string]$OutputDir = "",
+    [string]$CacheDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -12,24 +13,50 @@ $MediaInfoArchive = Join-Path $Work "MediaInfo_CLI_26.05_Windows_x64.zip"
 $ExifToolArchive = Join-Path $Work "exiftool-13.55_64.zip"
 
 function Get-VerifiedArchive {
-    param([string]$Uri, [string]$Path, [string]$Expected)
+    param([string[]]$Uris, [string]$Path, [string]$Expected)
+    $FileName = Split-Path -Leaf $Path
+    if (-not (Test-Path $Path) -and $CacheDir) {
+        $Cached = Join-Path $CacheDir $FileName
+        if (Test-Path $Cached) {
+            Copy-Item $Cached $Path
+        }
+    }
     if (-not (Test-Path $Path)) {
-        Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $Path
+        $LastErr = $null
+        foreach ($Uri in $Uris) {
+            try {
+                Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $Path
+                $LastErr = $null
+                break
+            } catch {
+                $LastErr = $_
+                Remove-Item -Force $Path -ErrorAction SilentlyContinue
+            }
+        }
+        if ($LastErr) {
+            throw "Failed to download $FileName from pinned mirrors (pass -CacheDir with verified archive SHA-256 $Expected): $LastErr"
+        }
     }
     $Actual = (Get-FileHash -Algorithm SHA256 $Path).Hash.ToLowerInvariant()
     if ($Actual -ne $Expected) {
-        throw "Checksum mismatch for $Path`: $Actual"
+        throw "Checksum mismatch for $Path`: $Actual (expected $Expected)"
     }
 }
 
 Remove-Item -Recurse -Force $OutputDir -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $Work, $OutputDir | Out-Null
 Get-VerifiedArchive `
-    "https://mediaarea.net/download/binary/mediainfo/26.05/MediaInfo_CLI_26.05_Windows_x64.zip" `
+    @("https://mediaarea.net/download/binary/mediainfo/26.05/MediaInfo_CLI_26.05_Windows_x64.zip") `
     $MediaInfoArchive `
     "f7f80620ce6d14f4995f0de6f98e3ef18ad29496db01899571152ee3311229f9"
+# Upstream ExifTool archives rotate off SourceForge when newer versions ship.
+# Check both SourceForge and exiftool.org, or supply -CacheDir containing the
+# pinned archive matching the exact SHA-256 below.
 Get-VerifiedArchive `
-    "https://sourceforge.net/projects/exiftool/files/exiftool-13.55_64.zip/download" `
+    @(
+        "https://sourceforge.net/projects/exiftool/files/exiftool-13.55_64.zip/download",
+        "https://exiftool.org/exiftool-13.55_64.zip"
+    ) `
     $ExifToolArchive `
     "9fadaf5221dcb07a5d018e21c8529e257917d2fad1fdfc8e64855c4fb73293df"
 

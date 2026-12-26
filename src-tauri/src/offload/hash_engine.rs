@@ -15,7 +15,8 @@
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest as Sha2Digest, Sha256};
+use sha1::Sha1;
+use sha2::{Digest as Sha2Digest, Sha256, Sha512};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::io::AsyncReadExt;
@@ -28,6 +29,8 @@ pub enum HashAlgorithm {
     XXH128,
     BLAKE3,
     SHA256,
+    SHA1,
+    C4,
     MD5,
 }
 
@@ -38,8 +41,23 @@ impl HashAlgorithm {
     pub fn is_asc_mhl_compatible(self) -> bool {
         matches!(
             self,
-            HashAlgorithm::XXH64 | HashAlgorithm::XXH3 | HashAlgorithm::XXH128 | HashAlgorithm::MD5
+            HashAlgorithm::XXH64
+                | HashAlgorithm::XXH3
+                | HashAlgorithm::XXH128
+                | HashAlgorithm::SHA1
+                | HashAlgorithm::C4
+                | HashAlgorithm::MD5
         )
+    }
+
+    /// Compare the serialized digest representation for this algorithm.
+    /// Hexadecimal digests are case-insensitive; C4ID is Base58 and therefore
+    /// case-sensitive.
+    pub fn digest_matches(self, actual: &str, expected: &str) -> bool {
+        match self {
+            HashAlgorithm::C4 => actual == expected,
+            _ => actual.eq_ignore_ascii_case(expected),
+        }
     }
 }
 
@@ -51,6 +69,8 @@ impl std::fmt::Display for HashAlgorithm {
             HashAlgorithm::XXH128 => write!(f, "XXH128"),
             HashAlgorithm::BLAKE3 => write!(f, "BLAKE3"),
             HashAlgorithm::SHA256 => write!(f, "SHA-256"),
+            HashAlgorithm::SHA1 => write!(f, "SHA-1"),
+            HashAlgorithm::C4 => write!(f, "C4"),
             HashAlgorithm::MD5 => write!(f, "MD5"),
         }
     }
@@ -106,6 +126,8 @@ pub struct MultiHasher {
     xxh128_streaming: Option<xxhash_rust::xxh3::Xxh3>,
     blake3: Option<blake3::Hasher>,
     sha256: Option<Sha256>,
+    sha1: Option<Sha1>,
+    c4: Option<Sha512>,
     md5: Option<md5::Md5>,
     algorithms: Vec<HashAlgorithm>,
     bytes_processed: u64,
@@ -120,6 +142,8 @@ impl MultiHasher {
             xxh128_streaming: None,
             blake3: None,
             sha256: None,
+            sha1: None,
+            c4: None,
             md5: None,
             algorithms: algorithms.to_vec(),
             bytes_processed: 0,
@@ -141,6 +165,12 @@ impl MultiHasher {
                 }
                 HashAlgorithm::SHA256 => {
                     hasher.sha256 = Some(Sha256::new());
+                }
+                HashAlgorithm::SHA1 => {
+                    hasher.sha1 = Some(Sha1::new());
+                }
+                HashAlgorithm::C4 => {
+                    hasher.c4 = Some(Sha512::new());
                 }
                 HashAlgorithm::MD5 => {
                     hasher.md5 = Some(<md5::Md5 as md5::Digest>::new());
@@ -172,6 +202,12 @@ impl MultiHasher {
             }
         }
         if let Some(ref mut h) = self.sha256 {
+            sha2::Digest::update(h, data);
+        }
+        if let Some(ref mut h) = self.sha1 {
+            sha1::Digest::update(h, data);
+        }
+        if let Some(ref mut h) = self.c4 {
             sha2::Digest::update(h, data);
         }
         if let Some(ref mut h) = self.md5 {
@@ -216,6 +252,22 @@ impl MultiHasher {
             results.push(HashResult {
                 algorithm: HashAlgorithm::SHA256,
                 hex_digest: format!("{:x}", digest),
+            });
+        }
+
+        if let Some(h) = self.sha1 {
+            let digest = sha1::Digest::finalize(h);
+            results.push(HashResult {
+                algorithm: HashAlgorithm::SHA1,
+                hex_digest: format!("{:x}", digest),
+            });
+        }
+
+        if let Some(h) = self.c4 {
+            let digest = sha2::Digest::finalize(h);
+            results.push(HashResult {
+                algorithm: HashAlgorithm::C4,
+                hex_digest: super::mhl::c4::encode_digest(digest.as_slice()),
             });
         }
 

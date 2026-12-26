@@ -44,3 +44,11 @@ repos:
         language: system
         files: \.js$
         pass_filenames: false
+      # .typos.toml существовал, но его никто не запускал: конфиг без гейта
+      # ничего не проверяет. Локальный системный хук — в стиле остальных здесь,
+      # и `typos` без --write-changes только сообщает, ничего не правит сам.
+      - id: typos
+        name: typos
+        entry: typos
+        language: system
+        pass_filenames: false

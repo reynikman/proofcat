@@ -6,7 +6,8 @@ use offload_core::offload::copy_engine::atomic_writer::AtomicWriter;
 use offload_core::offload::hash_engine::HashAlgorithm;
 use offload_core::offload::mhl::verifier::{verify_mhl_path, MhlVerifyOptions};
 use offload_core::offload::orchestrator::{
-    run_offload, DitContact, OffloadRequest, OffloadSummary, VerificationProfile,
+    run_offload, DitContact, JobNotes, OffloadRequest, OffloadSummary, OffloadVerdict,
+    VerificationProfile,
 };
 use offload_core::offload::report::{self, ReportFormat};
 use std::env;
@@ -15,7 +16,7 @@ use std::path::{Path, PathBuf};
 fn usage() {
     eprintln!(
         "ProofCat CLI\n\n\
-         offload --source PATH --dest PATH [--dest PATH] [--profile archive-max|fast] [--db PATH] [--job ID] [--small-file-workers 1..8] [--contact 'Name|Role|Phone or email'] [--auto-eject] [--no-mhl] [--hash sha256|md5]\n\
+         offload --source PATH --dest PATH [--dest PATH] [--profile archive-max|fast] [--db PATH] [--job ID] [--small-file-workers 1..8] [--contact 'Name|Role|Phone or email'] [--project NAME] [--shoot-day NAME] [--reel NAME] [--operator NAME] [--note TEXT] [--auto-eject] [--no-mhl] [--hash sha256|md5]\n\
          resume --job ID --db PATH\n\
          job --job ID --db PATH\n\
          verify PATH [--all]\n\
@@ -116,10 +117,20 @@ async fn command_offload(args: &[String]) -> Result<()> {
             .into_iter()
             .filter_map(|value| parse_contact(&value).normalized())
             .collect(),
+        notes: JobNotes {
+            project: value(args, "--project").unwrap_or_default(),
+            shoot_day: value(args, "--shoot-day").unwrap_or_default(),
+            reel: value(args, "--reel").unwrap_or_default(),
+            operator: value(args, "--operator").unwrap_or_default(),
+            note: value(args, "--note").unwrap_or_default(),
+        },
         auto_eject: args.iter().any(|arg| arg == "--auto-eject"),
     };
     let summary = run_offload(&request, None, None, &emit_progress).await?;
     println!("{}", serde_json::to_string_pretty(&summary)?);
+    if summary.verdict == OffloadVerdict::Failed || summary.failed > 0 {
+        std::process::exit(1);
+    }
     Ok(())
 }
 
@@ -136,6 +147,9 @@ async fn command_resume(args: &[String]) -> Result<()> {
     request.checkpoint_db = Some(db);
     let summary = run_offload(&request, None, None, &emit_progress).await?;
     println!("{}", serde_json::to_string_pretty(&summary)?);
+    if summary.verdict == OffloadVerdict::Failed || summary.failed > 0 {
+        std::process::exit(1);
+    }
     Ok(())
 }
 

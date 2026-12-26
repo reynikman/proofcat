@@ -328,12 +328,16 @@ struct FeedbackInfo {
 /// read-only fallback so an in-place upgrade does not hide a useful pre-rename
 /// diagnostic from the feedback screen.
 fn feedback_log_tail(log_dir: &Path) -> String {
+    log_tail(log_dir, 4000)
+}
+
+fn log_tail(log_dir: &Path, max_bytes: usize) -> String {
     [PROOFCAT_LOG_FILE, LEGACY_META_REPORT_LOG_FILE]
         .into_iter()
         .find_map(|file_name| std::fs::read_to_string(log_dir.join(file_name)).ok())
         .map(|content| {
-            if content.len() > 4000 {
-                let mut idx = content.len() - 4000;
+            if content.len() > max_bytes {
+                let mut idx = content.len() - max_bytes;
                 while !content.is_char_boundary(idx) {
                     idx += 1;
                 }
@@ -376,6 +380,25 @@ fn destination_completed_successfully(
         })
 }
 
+async fn write_confined_evidence_file(
+    dest_root: &Path,
+    path: &Path,
+    contents: &str,
+) -> Result<(), String> {
+    let mut writer =
+        offload::copy_engine::atomic_writer::AtomicWriter::new_confined(dest_root, path)
+            .await
+            .map_err(|error| format!("{error:#}"))?;
+    writer
+        .write(contents.as_bytes())
+        .await
+        .map_err(|error| format!("{error:#}"))?;
+    writer
+        .finalize()
+        .await
+        .map_err(|error| format!("{error:#}"))
+}
+
 async fn write_evidence_file(path: &Path, contents: &str) -> Result<(), String> {
     let mut writer = offload::copy_engine::atomic_writer::AtomicWriter::new(path)
         .await
@@ -407,10 +430,9 @@ async fn write_canonical_evidence_to_destinations(
         if !destination_completed_successfully(summary, &destination.path) {
             continue;
         }
-        let path = PathBuf::from(&destination.path)
-            .join(PROOFCAT_EVIDENCE_DIR)
-            .join(&name);
-        if let Err(error) = write_evidence_file(&path, &contents).await {
+        let dest_root = PathBuf::from(&destination.path);
+        let path = dest_root.join(PROOFCAT_EVIDENCE_DIR).join(&name);
+        if let Err(error) = write_confined_evidence_file(&dest_root, &path, &contents).await {
             errors.push(format!("{}: {error}", path.display()));
         }
     }
@@ -1249,6 +1271,7 @@ fn offload_start(
     profile: Option<String>,
     small_file_concurrency: Option<usize>,
     report_contacts: Option<Vec<offload::orchestrator::DitContact>>,
+    notes: Option<offload::orchestrator::JobNotes>,
     auto_eject: Option<bool>,
 ) -> Result<String, String> {
     use std::sync::atomic::Ordering;
@@ -1286,6 +1309,7 @@ fn offload_start(
         job_id: Some(job_id.clone()),
         small_file_concurrency: small_file_concurrency.unwrap_or(1),
         report_contacts: report_contacts.unwrap_or_default(),
+        notes: notes.unwrap_or_default(),
         auto_eject: auto_eject.unwrap_or(false),
     };
     if let Ok(mut active) = state.active_job.lock() {
@@ -1308,10 +1332,6 @@ fn offload_start(
             },
         )
         .await;
-        running.store(false, Ordering::SeqCst);
-        if let Ok(mut active) = active_job.lock() {
-            *active = None;
-        }
         match result {
             Ok(summary) => {
                 // Canonical JSON evidence travels with every successful copy.
@@ -1340,6 +1360,12 @@ fn offload_start(
                 );
             }
         }
+        // Release the execution lock only AFTER the completion/error event has
+        // been emitted so a new job or delete cannot race with finalization.
+        if let Ok(mut active) = active_job.lock() {
+            *active = None;
+        }
+        running.store(false, Ordering::SeqCst);
     });
     Ok(job_id)
 }
@@ -1351,6 +1377,43 @@ fn offload_db_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .map_err(|error| error.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     Ok(dir.join("offload.sqlite"))
+}
+
+/// Operator-facing job history. Returns an empty list when no offload has ever
+/// run on this machine, so a fresh install shows an empty history, not an error.
+#[tauri::command]
+fn offload_list_jobs(
+    app: tauri::AppHandle,
+    limit: Option<u32>,
+) -> Result<Vec<offload::checkpoint::JobListEntry>, String> {
+    let db_path = offload_db_path(&app)?;
+    if !db_path.exists() {
+        return Ok(Vec::new());
+    }
+    let conn = offload::checkpoint::open_db(&db_path).map_err(|error| format!("{error:#}"))?;
+    offload::checkpoint::list_jobs(&conn, limit.unwrap_or(0)).map_err(|error| format!("{error:#}"))
+}
+
+/// Forget one job. Only removes checkpoint rows: evidence files already written
+/// to a destination, and the ASC MHL chain, are never touched from here.
+/// Refuses to delete a currently active job.
+#[tauri::command]
+fn offload_delete_job(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, OffloadCtl>,
+    job_id: String,
+) -> Result<(), String> {
+    if state
+        .active_job
+        .lock()
+        .ok()
+        .is_some_and(|active| active.as_ref().is_some_and(|(_, id)| id == &job_id))
+    {
+        return Err(format!("Cannot delete an active offload job: {job_id}"));
+    }
+    let db_path = offload_db_path(&app)?;
+    let conn = offload::checkpoint::open_db(&db_path).map_err(|error| format!("{error:#}"))?;
+    offload::checkpoint::delete_job_by_id(&conn, &job_id).map_err(|error| format!("{error:#}"))
 }
 
 #[tauri::command]
@@ -1375,6 +1438,287 @@ fn offload_get_job(
         progress,
         summary,
     })
+}
+
+/// What a re-offload of `source` into each destination would have to copy,
+/// answered from the destination's ASC MHL chain before anything is read or
+/// written. It is a forecast: the copy engine still decides every skip itself,
+/// by hashing, so this command can never cause a file to be missed.
+#[tauri::command]
+async fn offload_incremental_plan(
+    app: tauri::AppHandle,
+    source: String,
+    destinations: Vec<String>,
+) -> Result<offload::incremental::IncrementalPlan, String> {
+    // The checkpoint connection is not Send, so history has to be read before
+    // the first await.
+    let jobs = {
+        let db_path = offload_db_path(&app)?;
+        if db_path.exists() {
+            let conn =
+                offload::checkpoint::open_db(&db_path).map_err(|error| format!("{error:#}"))?;
+            offload::checkpoint::list_jobs(&conn, 0).map_err(|error| format!("{error:#}"))?
+        } else {
+            Vec::new()
+        }
+    };
+
+    let source_root = PathBuf::from(&source);
+    let targets = destinations.clone();
+    let (files, indexes) = tokio::task::spawn_blocking(move || {
+        let files = offload::orchestrator::scan_source_entries(&source_root);
+        // Reading a chain is manifest parsing only, but a card tree walk and a
+        // dozen manifests still do not belong on the UI thread.
+        let indexes: Vec<Result<offload::incremental::ArchiveIndex, String>> = targets
+            .iter()
+            .map(|destination| {
+                offload::incremental::ArchiveIndex::read(Path::new(destination))
+                    .map_err(|error| format!("{error:#}"))
+            })
+            .collect();
+        (files, indexes)
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    let files = files.map_err(|error| format!("{error:#}"))?;
+
+    let plans = destinations
+        .into_iter()
+        .zip(indexes)
+        .map(|(destination, index)| {
+            // Jobs come back newest first, so the first match is the last time
+            // this source was written to this destination.
+            let last_job = jobs
+                .iter()
+                .find(|job| job.source_path == source && job.destinations.contains(&destination))
+                .cloned();
+            let (index, error) = match index {
+                Ok(index) => (Some(index), None),
+                Err(error) => (None, Some(error)),
+            };
+            offload::incremental::plan_destination(
+                destination,
+                &files,
+                index.as_ref(),
+                error,
+                last_job,
+            )
+        })
+        .collect();
+
+    Ok(offload::incremental::build_plan(source, &files, plans))
+}
+
+/// What an existing archive's ASC MHL chain says happened to it, generation by
+/// generation. It parses manifests only — it hashes nothing and reads no media,
+/// so it answers "what was recorded", never "are those bytes still intact".
+/// That question stays with `offload_verify`.
+#[tauri::command]
+async fn offload_archive_history(
+    path: String,
+) -> Result<offload::archive_history::ArchiveHistory, String> {
+    // A long chain is a few dozen manifests to parse; that belongs off the UI
+    // thread even though nothing here touches media.
+    tokio::task::spawn_blocking(move || {
+        offload::archive_history::read_history(Path::new(&path))
+            .map_err(|error| format!("{error:#}"))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// A built contact sheet: the counters the interface shows, and where the page
+/// itself was written. The frames stay in the file — a wall of base64 has no
+/// reason to cross an IPC boundary or sit in a view that re-renders.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ContactSheetResult {
+    sheet: offload::contact_sheet::ContactSheet,
+    page_path: String,
+}
+
+/// A page of frames for whatever root is pointed at — a card still in the
+/// reader or an archive on a shuttle.
+///
+/// It takes a path rather than a job on purpose. A finished job with
+/// `auto_eject` has already unmounted its destinations, a job that failed has
+/// no evidence snapshot at all, and the moment an operator most wants to look
+/// at a card is *before* deciding to format it. A path works in all three.
+///
+/// The page is written to the application's own directory, never into the
+/// archive: it is not evidence, and a sidecar under a destination root would be
+/// copied and hashed into the next ASC MHL generation. A source card is also
+/// frequently write-protected, which is a property to respect rather than work
+/// around.
+#[tauri::command]
+async fn offload_contact_sheet(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, OffloadCtl>,
+    path: String,
+) -> Result<ContactSheetResult, String> {
+    use std::sync::atomic::Ordering;
+
+    // Read, never take: a sheet must not be able to leave the application
+    // stuck in "offload already running". Decoding hundreds of clips off the
+    // same disk an offload is verifying would compete for the I/O the copy
+    // engine schedules, and the copy is the one that has to be trusted.
+    if state.running.load(Ordering::SeqCst) {
+        return Err("An offload is running; build the contact sheet when it finishes".into());
+    }
+
+    let root = PathBuf::from(&path);
+    // `is_dir`, not `exists`: an ejected destination leaves a path that resolves
+    // to nothing useful, and every clip would be reported as unreadable media
+    // when the truth is that the volume is gone.
+    if !root.is_dir() {
+        return Err(format!("Not a mounted folder: {path}"));
+    }
+
+    // Only the bundled decoder. Falling back to whatever `ffmpeg` a PATH lookup
+    // finds would make an automatic sweep of an entire card depend on a binary
+    // nobody pinned.
+    let tools_dir = app.path().resource_dir().ok().map(|dir| dir.join("tools"));
+    let ffmpeg = tools_dir.and_then(|dir| {
+        let bundled = if cfg!(target_os = "windows") {
+            dir.join("ffmpeg.exe")
+        } else {
+            dir.join("ff/ffmpeg")
+        };
+        bundled.exists().then_some(bundled)
+    });
+
+    let generated_at = chrono::Utc::now().to_rfc3339();
+    let page_name = offload_evidence_file_name(
+        &format!("sheet-{}", chrono::Utc::now().format("%Y%m%d-%H%M%S")),
+        "html",
+    );
+    let page_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("contact-sheets");
+    let page_path = page_dir.join(page_name);
+
+    let scan_root = root.clone();
+    let (sheet, html) = tokio::task::spawn_blocking(move || {
+        // Start the deadline before walking the source tree so huge folders
+        // cannot spend unbounded time outside the sheet budget.
+        let started = std::time::Instant::now();
+        let files = offload::orchestrator::scan_source_entries(&scan_root)
+            .map_err(|error| format!("{error:#}"))?
+            .into_iter()
+            .map(|entry| (entry.rel_path, entry.size))
+            .collect();
+        let mut grab = |rel_path: &str| match &ffmpeg {
+            Some(program) => {
+                offload::contact_sheet::ffmpeg_grab(program, &scan_root.join(rel_path))
+            }
+            None => offload::contact_sheet::GrabOutcome {
+                spawn_failed: true,
+                ..Default::default()
+            },
+        };
+        let mut elapsed = || started.elapsed();
+        let (sheet, frames) = offload::contact_sheet::build(offload::contact_sheet::SheetInputs {
+            root: scan_root.to_string_lossy().into_owned(),
+            generated_at,
+            files,
+            grab: &mut grab,
+            elapsed: &mut elapsed,
+        });
+        let html = offload::contact_sheet::render_html(&sheet, &frames);
+        Ok::<_, String>((sheet, html))
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+
+    write_evidence_file(&page_path, &html).await?;
+    log::info!(
+        "contact sheet root={path:?} clips={} rendered={} page={:?}",
+        sheet.summary.clips,
+        sheet.summary.rendered,
+        page_path
+    );
+    Ok(ContactSheetResult {
+        sheet,
+        page_path: page_path.to_string_lossy().into_owned(),
+    })
+}
+
+/// Opens a built contact sheet in the system browser, confined strictly to the
+/// app's own `contact-sheets` directory.
+#[tauri::command]
+fn offload_open_contact_sheet(app: tauri::AppHandle, page_path: String) -> Result<(), String> {
+    let allowed_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("contact-sheets");
+    let confined =
+        offload::timestamps::verify_confined_path(&allowed_dir, Path::new(&page_path))
+            .map_err(|error| format!("Contact sheet path is outside allowed directory: {error}"))?;
+    app.opener()
+        .open_path(confined.to_string_lossy().into_owned(), None::<&str>)
+        .map_err(|error| error.to_string())
+}
+
+/// Non-destructive readiness report for one source volume. It only reads OS
+/// metadata and the checkpoint history: it never writes to the source, never
+/// blocks a copy and never participates in the `SAFE_TO_FORMAT` decision.
+#[tauri::command]
+async fn offload_source_health(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<offload::health::SourceHealth, String> {
+    let source = PathBuf::from(&path);
+    let (volume, probe) = tokio::task::spawn_blocking(move || {
+        // Platform metadata probing is blocking and does not belong on the UI thread.
+        #[cfg(target_os = "macos")]
+        {
+            // One diskutil snapshot feeds both identity and health. Its internal
+            // fallback chain shares one five-second deadline.
+            let info = offload::volume::macos_diskutil_info(&source);
+            let volume = offload::volume::identify_volume_with_macos_info(&source, info.as_deref());
+            let probe = info
+                .as_deref()
+                .map(offload::health::parse_macos_diskutil_health)
+                .unwrap_or_default();
+            (volume, probe)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let volume = offload::volume::identify_volume(&source);
+            let probe = offload::health::probe_source(&source);
+            (volume, probe)
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+
+    let volume = volume.map_err(|error| format!("{error:#}"))?;
+    // Match the most recent offload by media fingerprint (never solely by path
+    // string) so a different card mounted at the same drive letter cannot
+    // inherit an older card's history.
+    let last_offload = {
+        let db_path = offload_db_path(&app)?;
+        if db_path.exists() {
+            let conn =
+                offload::checkpoint::open_db(&db_path).map_err(|error| format!("{error:#}"))?;
+            offload::checkpoint::find_last_job_by_source_fingerprint(&conn, &volume.fingerprint)
+                .map_err(|error| format!("{error:#}"))?
+        } else {
+            None
+        }
+    };
+
+    Ok(offload::health::evaluate(
+        offload::health::SourceHealthInput {
+            path,
+            volume,
+            probe,
+            last_offload,
+        },
+    ))
 }
 
 #[tauri::command]
@@ -1437,23 +1781,20 @@ async fn offload_verify(
     use std::sync::atomic::Ordering;
     use tauri::Emitter;
 
-    let (targets, report_path, report_mode) = if let Some(job_id) = job_id {
+    let (targets, expected_volumes, report_path, report_mode) = if let Some(job_id) = job_id {
         let evidence = offload_get_job(app.clone(), job_id.clone())?;
         let summary = evidence
             .summary
             .ok_or_else(|| format!("Job has no completed evidence snapshot: {job_id}"))?;
-        (
-            summary
-                .destination_volumes
-                .into_iter()
-                .map(|volume| volume.path)
-                .collect::<Vec<_>>(),
-            job_id,
-            "job".to_string(),
-        )
+        let volumes = summary.destination_volumes;
+        let paths = volumes
+            .iter()
+            .map(|volume| volume.path.clone())
+            .collect::<Vec<_>>();
+        (paths, Some(volumes), job_id, "job".to_string())
     } else {
         let path = path.ok_or_else(|| "path or jobId is required".to_string())?;
-        (vec![path.clone()], path, "target".to_string())
+        (vec![path.clone()], None, path, "target".to_string())
     };
     if state.running.swap(true, Ordering::SeqCst) {
         return Err("Offload or verification already running".into());
@@ -1465,6 +1806,23 @@ async fn offload_verify(
     let running = state.running.clone();
     let emitter = app.clone();
     let task = tokio::task::spawn_blocking(move || {
+        if let Some(expected) = &expected_volumes {
+            for recorded in expected {
+                let current = offload::volume::identify_volume(Path::new(&recorded.path))
+                    .map_err(|error| {
+                        format!(
+                            "Could not confirm destination volume identity for {}: {error:#}",
+                            recorded.path
+                        )
+                    })?;
+                if current.key != recorded.key || current.fingerprint != recorded.fingerprint {
+                    return Err(format!(
+                        "Destination volume identity mismatch for {}: mounted media does not match the recorded job destination",
+                        recorded.path
+                    ));
+                }
+            }
+        }
         let progress = |value: offload::mhl::verifier::MhlVerifyProgress| {
             let _ = emitter.emit(
                 "offload-progress",
@@ -1565,6 +1923,140 @@ async fn offload_export(
         Some(file_path) => {
             let path = file_path.into_path().map_err(|error| error.to_string())?;
             write_evidence_file(&path, &contents).await?;
+            Ok(Some(path.to_string_lossy().into_owned()))
+        }
+        None => Ok(None),
+    }
+}
+
+/// Long jobs write thousands of events; the newest ones are the ones a support
+/// case is about. The log tail is larger than the feedback form's because a
+/// bundle is meant to be read, not pasted into a message.
+const SUPPORT_BUNDLE_EVENT_LIMIT: u32 = 2000;
+
+/// Versions of the native helpers as they actually resolved on this machine —
+/// a stale system binary shadowing the bundled one is a recurring support case.
+fn native_tool_versions(app: &tauri::AppHandle) -> Vec<offload::support::ToolVersion> {
+    let tools_dir = app.path().resource_dir().ok().map(|d| d.join("tools"));
+    [
+        ("mediainfo", "--Version"),
+        ("exiftool", "-ver"),
+        ("ffprobe", "-version"),
+        // The contact sheet depends entirely on this one; a system build
+        // shadowing the bundled one is exactly the support case a bundle is for.
+        ("ffmpeg", "-version"),
+    ]
+    .into_iter()
+    .map(|(name, flag)| {
+        let tool = resolve_tool(&tools_dir, name);
+        let mut args = tool.base.clone();
+        args.push(flag.to_string());
+        let result = run_tool(&tool.program, &args);
+        offload::support::ToolVersion {
+            name: name.to_string(),
+            version: result.ok.then(|| {
+                result
+                    .output
+                    .lines()
+                    .find(|line| !line.trim().is_empty())
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string()
+            }),
+        }
+    })
+    .collect()
+}
+
+/// Portable support bundle for one job: canonical evidence, the job event log,
+/// tool versions and a redacted log tail in a single JSON file. It contains no
+/// source media — only the paths and hashes the evidence report already states.
+#[tauri::command]
+async fn offload_support_bundle(
+    app: tauri::AppHandle,
+    job_id: String,
+) -> Result<Option<String>, String> {
+    let db_path = offload_db_path(&app)?;
+    // The SQLite connection is not Send, so all checkpoint reads finish before
+    // the first await.
+    let (status, summary, notes, progress, events) = {
+        let conn = offload::checkpoint::open_db(&db_path).map_err(|error| format!("{error:#}"))?;
+        let record = offload::checkpoint::get_job(&conn, &job_id)
+            .map_err(|error| format!("{error:#}"))?
+            .ok_or_else(|| format!("Checkpoint job not found: {job_id}"))?;
+        let summary: Option<offload::orchestrator::OffloadSummary> = record
+            .summary_json
+            .map(|json| serde_json::from_str(&json).map_err(|error| error.to_string()))
+            .transpose()?;
+        let notes = record
+            .config_json
+            .as_deref()
+            .map(serde_json::from_str::<offload::orchestrator::OffloadRequest>)
+            .transpose()
+            .map_err(|error| error.to_string())?
+            .map(|request| request.notes);
+        let progress = offload::checkpoint::get_job_progress(&conn, &job_id)
+            .map_err(|error| format!("{error:#}"))?;
+        let events =
+            offload::checkpoint::get_job_events(&conn, &job_id, SUPPORT_BUNDLE_EVENT_LIMIT)
+                .map_err(|error| format!("{error:#}"))?;
+        (record.status, summary, notes, progress, events)
+    };
+
+    let tools = {
+        let app = app.clone();
+        tokio::task::spawn_blocking(move || native_tool_versions(&app))
+            .await
+            .map_err(|error| error.to_string())?
+    };
+    let log_dir = app.path().app_log_dir().ok();
+    let bundle = offload::support::SupportBundle::build(offload::support::SupportBundleInput {
+        app_name: "ProofCat".into(),
+        app_version: app.package_info().version.to_string(),
+        commit: option_env!("GIT_COMMIT").unwrap_or("unknown").into(),
+        tools,
+        job_id,
+        job_status: status,
+        progress: Some(progress),
+        summary,
+        notes,
+        events,
+        log_path: log_dir
+            .as_ref()
+            .map(|dir| dir.to_string_lossy().into_owned()),
+        // Support bundles always replace log contents with "<redacted>"; avoid
+        // loading arbitrarily large log files into memory just to discard them.
+        log_tail: if log_dir
+            .as_deref()
+            .and_then(|dir| std::fs::read_dir(dir).ok())
+            .is_some_and(|mut entries| {
+                entries.any(|entry| {
+                    entry
+                        .ok()
+                        .and_then(|e| e.metadata().ok())
+                        .is_some_and(|m| m.is_file() && m.len() > 0)
+                })
+            }) {
+            "<present>".to_string()
+        } else {
+            String::new()
+        },
+    });
+    let contents = bundle.render().map_err(|error| format!("{error:#}"))?;
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .add_filter("ProofCat support bundle", &["json"])
+        .set_file_name(bundle.file_name())
+        .save_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+    match rx.await.ok().flatten() {
+        Some(file_path) => {
+            let path = file_path.into_path().map_err(|error| error.to_string())?;
+            write_evidence_file(&path, &contents).await?;
+            log::info!("support bundle written ({} bytes)", contents.len());
             Ok(Some(path.to_string_lossy().into_owned()))
         }
         None => Ok(None),
@@ -1704,8 +2196,16 @@ pub fn run() {
             offload_start,
             offload_resume,
             offload_get_job,
+            offload_list_jobs,
+            offload_source_health,
+            offload_incremental_plan,
+            offload_archive_history,
+            offload_contact_sheet,
+            offload_open_contact_sheet,
+            offload_delete_job,
             offload_verify,
             offload_export,
+            offload_support_bundle,
             offload_open_mhl_folders,
             offload_cancel,
             offload_set_pause,

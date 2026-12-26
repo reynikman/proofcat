@@ -1,10 +1,12 @@
 [package]
 name = "offload-core"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "MIT"
 description = "Tauri-independent verified media offload engine used by ProofCat"
 repository = "https://github.com/reynikman/proofcat"
+# Внутренний крейт ProofCat, в crates.io не публикуется. См. publish в src-tauri/Cargo.toml.
+publish = false
 
 [dependencies]
 anyhow = "1"
@@ -19,6 +21,7 @@ rusqlite = { version = "0.31", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+sha1 = "0.10"
 tokio = { version = "1", features = ["full"] }
 unicode-normalization = "0.1"
 xxhash-rust = { version = "0.8", features = ["xxh64", "xxh3"] }

@@ -13,13 +13,20 @@
 //      io_scheduler       — конкуренция IO по типу устройства                       [есть]
 //   5. orchestrator + Tauri commands + фронт-вкладка Offload (+ автодетект карт)
 
+pub mod archive_history;
 pub mod checkpoint;
+pub mod command_runner;
+pub mod contact_sheet;
 pub mod copy_engine;
 pub mod hash_engine;
+pub mod health;
+pub mod incremental;
 pub mod io_scheduler;
 pub mod mhl;
 pub mod orchestrator;
 pub mod report;
+pub mod support;
+pub mod timestamps;
 pub mod volume;
 
 // Fault-injection / chaos-стенд (симуляция сбоев передачи: read-only dest, диск полон,

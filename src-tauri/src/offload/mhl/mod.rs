@@ -21,14 +21,13 @@
 //!     A001C001.mov
 //! ```
 
-mod c4;
+pub(crate) mod c4;
 pub mod verifier;
 pub mod xml_writer;
 
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -232,9 +231,23 @@ impl MhlHistory {
         self.root_path.join(ASCMHL_DIR_NAME)
     }
 
-    /// Get the next generation number
+    /// Get the next generation number (saturating for display; use `checked_next_generation` when writing).
     pub fn next_generation(&self) -> u32 {
-        self.chain.last().map(|e| e.sequence_nr + 1).unwrap_or(1)
+        self.chain
+            .last()
+            .map(|e| e.sequence_nr.saturating_add(1))
+            .unwrap_or(1)
+    }
+
+    /// Checked next generation number for writing new manifests without overflow.
+    pub fn checked_next_generation(&self) -> Result<u32> {
+        match self.chain.last() {
+            Some(entry) => entry
+                .sequence_nr
+                .checked_add(1)
+                .context("ASC MHL generation sequence number overflow"),
+            None => Ok(1),
+        }
     }
 
     /// Generate the filename for a generation
@@ -252,10 +265,51 @@ impl MhlHistory {
     }
 }
 
+/// Ensure `<root>/ascmhl` is not a symbolic link and remains confined under `root`.
+pub(crate) fn ensure_confined_ascmhl_dir(root_path: &Path) -> Result<PathBuf> {
+    let canonical_root = std::fs::canonicalize(root_path)
+        .with_context(|| format!("Failed to resolve MHL root: {}", root_path.display()))?;
+    let ascmhl_dir = canonical_root.join(ASCMHL_DIR_NAME);
+    if let Ok(meta) = std::fs::symlink_metadata(&ascmhl_dir) {
+        if meta.file_type().is_symlink() {
+            bail!(
+                "ASC MHL directory must not be a symbolic link: {}",
+                ascmhl_dir.display()
+            );
+        }
+        if !meta.is_dir() {
+            bail!(
+                "ASC MHL path exists and is not a directory: {}",
+                ascmhl_dir.display()
+            );
+        }
+        let canonical_ascmhl = std::fs::canonicalize(&ascmhl_dir).with_context(|| {
+            format!("Failed to resolve MHL directory: {}", ascmhl_dir.display())
+        })?;
+        if !canonical_ascmhl.starts_with(&canonical_root) {
+            bail!(
+                "ASC MHL directory escapes archive root: {}",
+                ascmhl_dir.display()
+            );
+        }
+        return Ok(canonical_ascmhl);
+    }
+    Ok(ascmhl_dir)
+}
+
+/// Preflight check before copying media: verifies that any existing ASC MHL
+/// history at `root_path` is confined, C4-compatible, and intact so an
+/// incompatible or tampered chain fails before a single media byte is written.
+pub async fn preflight_append(root_path: &Path) -> Result<()> {
+    let _ = load_or_create_history(root_path).await?;
+    Ok(())
+}
+
 /// Create or load an MHL history for a root directory.
 ///
-/// If the ascmhl directory exists, loads the chain file.
-/// If not, returns a fresh history ready for the first generation.
+/// If the ascmhl directory exists, verifies confinement, rejects missing chains
+/// in non-empty directories, rejects legacy SHA-256 chains, and verifies the
+/// integrity of every existing generation before allowing an append.
 pub async fn load_or_create_history(root_path: &Path) -> Result<MhlHistory> {
     let root_name = root_path
         .file_name()
@@ -263,20 +317,52 @@ pub async fn load_or_create_history(root_path: &Path) -> Result<MhlHistory> {
         .unwrap_or("media")
         .to_string();
 
-    let ascmhl_dir = root_path.join(ASCMHL_DIR_NAME);
+    let ascmhl_dir = ensure_confined_ascmhl_dir(root_path)?;
 
     if ascmhl_dir.exists() {
-        // Load existing chain
         let chain_path = ascmhl_dir.join(CHAIN_FILE_NAME);
-        if chain_path.exists() {
-            let chain = xml_writer::parse_chain_file(&chain_path).await?;
+        if let Ok(meta) = std::fs::symlink_metadata(&chain_path) {
+            if meta.file_type().is_symlink() {
+                bail!(
+                    "ASC MHL chain file must not be a symbolic link: {}",
+                    chain_path.display()
+                );
+            }
+            let canonical_chain = std::fs::canonicalize(&chain_path)?;
+            if !canonical_chain.starts_with(&ascmhl_dir) {
+                bail!(
+                    "ASC MHL chain file escapes ascmhl directory: {}",
+                    chain_path.display()
+                );
+            }
+            let chain = xml_writer::parse_chain_file(&canonical_chain).await?;
+            for entry in &chain {
+                let valid = verify_chain_entry(&ascmhl_dir, entry).await?;
+                if !valid {
+                    bail!(
+                        "Existing ASC MHL generation {:04} failed chain verification; refusing to append",
+                        entry.sequence_nr
+                    );
+                }
+            }
             Ok(MhlHistory {
                 root_path: root_path.to_path_buf(),
                 root_name,
                 chain,
             })
         } else {
-            // ascmhl dir exists but no chain file — treat as fresh
+            let mut entries = std::fs::read_dir(&ascmhl_dir).with_context(|| {
+                format!(
+                    "Failed to inspect existing ascmhl directory: {}",
+                    ascmhl_dir.display()
+                )
+            })?;
+            if entries.next().transpose()?.is_some() {
+                bail!(
+                    "Existing ascmhl directory is missing {} and is not empty; refusing to start a new chain",
+                    CHAIN_FILE_NAME
+                );
+            }
             Ok(MhlHistory {
                 root_path: root_path.to_path_buf(),
                 root_name,
@@ -309,12 +395,19 @@ pub async fn create_generation(
     config: &MhlConfig,
 ) -> Result<PathBuf> {
     let now = Utc::now();
-    let generation_num = history.next_generation();
-    let action = if generation_num == 1 {
-        MhlHashAction::Original
-    } else {
-        MhlHashAction::Verified
-    };
+    let generation_num = history.checked_next_generation()?;
+    // Per ASC MHL v2.0, `action="verified"` is valid only for paths that already
+    // exist in an earlier generation; newly added files in generation >= 2 must
+    // carry `action="original"`.
+    let mut previously_recorded = std::collections::HashSet::new();
+    if !history.chain.is_empty() {
+        let _ = verifier::visit_archive_generations(&history.root_path, |gen| {
+            for entry in gen.entries {
+                previously_recorded.insert(entry.path);
+            }
+            Ok(())
+        });
+    }
 
     // Build hash entries
     let mut hash_entries: Vec<MhlHashEntry> = Vec::new();
@@ -327,6 +420,11 @@ pub async fn create_generation(
             .get(rel_path.as_str())
             .copied()
             .unwrap_or((0, now));
+        let action = if previously_recorded.contains(rel_path.as_str()) {
+            MhlHashAction::Verified
+        } else {
+            MhlHashAction::Original
+        };
 
         // Keep the public ASC MHL interoperable. BLAKE3 and SHA-256 are useful
         // evidence hashes, but are not hash formats exposed by the ASC reference
@@ -357,30 +455,28 @@ pub async fn create_generation(
         });
     }
 
-    // Compute root content hash (hash of all file content hashes concatenated)
-    let root_content_hash = compute_root_content_hash(&hash_entries);
-    // Compute root structure hash (hash of all relative paths concatenated)
-    let root_structure_hash = compute_root_structure_hash(&hash_entries);
-
-    // Build generation
+    // ASC MHL v2.0 `<roothash>` is optional (minOccurs="0") and requires full
+    // recursive directory-tree hashes in the manifest's declared algorithm.
+    // Omit `<roothash>` rather than emitting a synthetic or mislabeled digest.
     let generation = MhlGeneration {
         generation: generation_num,
         creation_date: now,
         creator_info: config.creator_info.clone(),
         process_type,
-        root_content_hash: Some(root_content_hash),
-        root_structure_hash: Some(root_structure_hash),
+        root_content_hash: None,
+        root_structure_hash: None,
         ignore_patterns: config.ignore_patterns.clone(),
         hash_entries,
-        directory_hashes: Vec::new(), // Directory hashes computed separately if needed
+        directory_hashes: Vec::new(),
         hash_algorithm: config.hash_format,
     };
 
-    // Ensure ascmhl directory exists
-    let ascmhl_dir = history.ascmhl_dir();
+    // Ensure ascmhl directory exists and stays confined under root_path
+    let ascmhl_dir = ensure_confined_ascmhl_dir(&history.root_path)?;
     tokio::fs::create_dir_all(&ascmhl_dir)
         .await
         .context("Failed to create ascmhl directory")?;
+    let ascmhl_dir = ensure_confined_ascmhl_dir(&history.root_path)?;
 
     // Write the manifest XML
     let filename = MhlHistory::generation_filename(&history.root_name, generation_num, &now);
@@ -418,12 +514,14 @@ pub fn should_ignore(rel_path: &str, patterns: &[String]) -> bool {
         if filename == *pattern {
             return true;
         }
-        // Directory match (pattern ends with /)
-        if pattern.ends_with('/') {
-            let dir_name = &pattern[..pattern.len() - 1];
-            if rel_path.starts_with(dir_name)
-                || rel_path.contains(&format!("/{}/", dir_name))
-                || rel_path == dir_name
+        // Directory match (pattern ends with /): match whole path components only,
+        // never arbitrary prefix collisions like `ascmhl_backup` or `ascmhl_notes.txt`.
+        if let Some(dir_name) = pattern.strip_suffix('/') {
+            if !dir_name.is_empty()
+                && (rel_path == dir_name
+                    || rel_path.starts_with(&format!("{dir_name}/"))
+                    || rel_path.contains(&format!("/{dir_name}/"))
+                    || rel_path.ends_with(&format!("/{dir_name}")))
             {
                 return true;
             }
@@ -443,29 +541,6 @@ pub fn should_ignore(rel_path: &str, patterns: &[String]) -> bool {
     false
 }
 
-/// Compute a root content hash from all file hash entries.
-/// This is a hash of all primary file hashes concatenated, sorted by path.
-fn compute_root_content_hash(entries: &[MhlHashEntry]) -> String {
-    let mut hasher = Sha256::new();
-    for entry in entries {
-        if let Some(first_hash) = entry.hashes.first() {
-            hasher.update(first_hash.hex_digest.as_bytes());
-        }
-    }
-    format!("{:x}", hasher.finalize())
-}
-
-/// Compute a root structure hash from all file paths.
-/// This detects renames, additions, deletions.
-fn compute_root_structure_hash(entries: &[MhlHashEntry]) -> String {
-    let mut hasher = Sha256::new();
-    for entry in entries {
-        hasher.update(entry.path.as_bytes());
-        hasher.update(b"\n");
-    }
-    format!("{:x}", hasher.finalize())
-}
-
 /// Get the system hostname (cross-platform: works on macOS, Linux, and Windows)
 fn get_hostname() -> Option<String> {
     use std::process::Command;
@@ -479,22 +554,9 @@ fn get_hostname() -> Option<String> {
 
 /// Verify a manifest file's integrity against its chain entry
 pub async fn verify_chain_entry(ascmhl_dir: &Path, entry: &MhlChainEntry) -> Result<bool> {
-    let manifest_path = ascmhl_dir.join(&entry.path);
-    if !manifest_path.exists() {
-        bail!("Manifest file not found: {:?}", manifest_path);
-    }
-
+    let manifest_path = verifier::resolve_chain_manifest_path(ascmhl_dir, &entry.path)?;
     let manifest_bytes = tokio::fs::read(&manifest_path).await?;
-    let computed_hash = if entry.reference_hash.starts_with("c4") {
-        c4::hash_bytes(&manifest_bytes)
-    } else {
-        // Read legacy Meta Report chains written before C4 conformance. New
-        // chain files are never serialized with this non-standard format.
-        let mut sha = Sha256::new();
-        sha.update(&manifest_bytes);
-        format!("{:x}", sha.finalize())
-    };
-
+    let computed_hash = c4::hash_bytes(&manifest_bytes);
     Ok(computed_hash == entry.reference_hash)
 }
 
@@ -606,57 +668,31 @@ mod tests {
     }
 
     #[test]
-    fn test_root_content_hash_deterministic() {
-        let entries = vec![
-            MhlHashEntry {
-                path: "a.mov".to_string(),
-                file_size: 100,
-                last_modified: Utc::now(),
-                hashes: vec![MhlFileHash {
-                    algorithm: HashAlgorithm::XXH64,
-                    hex_digest: "abc123".to_string(),
-                    action: MhlHashAction::Original,
-                    hash_date: Utc::now(),
-                }],
-            },
-            MhlHashEntry {
-                path: "b.mov".to_string(),
-                file_size: 200,
-                last_modified: Utc::now(),
-                hashes: vec![MhlFileHash {
-                    algorithm: HashAlgorithm::XXH64,
-                    hex_digest: "def456".to_string(),
-                    action: MhlHashAction::Original,
-                    hash_date: Utc::now(),
-                }],
-            },
-        ];
-
-        let h1 = compute_root_content_hash(&entries);
-        let h2 = compute_root_content_hash(&entries);
-        assert_eq!(h1, h2);
-        assert!(!h1.is_empty());
+    fn test_should_ignore_does_not_exclude_similar_user_prefixes() {
+        let patterns: Vec<String> = DEFAULT_IGNORE_PATTERNS
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert!(should_ignore("ascmhl", &patterns));
+        assert!(should_ignore("ascmhl/0001.mhl", &patterns));
+        assert!(should_ignore("nested/ascmhl/0001.mhl", &patterns));
+        assert!(!should_ignore("ascmhl_backup/clip.mov", &patterns));
+        assert!(!should_ignore("ascmhl_notes.txt", &patterns));
+        assert!(!should_ignore("my_ascmhl/clip.mov", &patterns));
     }
 
     #[test]
-    fn test_root_structure_hash_changes_with_paths() {
-        let now = Utc::now();
-        let entries_a = vec![MhlHashEntry {
-            path: "a.mov".to_string(),
-            file_size: 100,
-            last_modified: now,
-            hashes: vec![],
-        }];
-        let entries_b = vec![MhlHashEntry {
-            path: "b.mov".to_string(),
-            file_size: 100,
-            last_modified: now,
-            hashes: vec![],
-        }];
-
-        let h1 = compute_root_structure_hash(&entries_a);
-        let h2 = compute_root_structure_hash(&entries_b);
-        assert_ne!(h1, h2);
+    fn test_checked_next_generation_detects_overflow() {
+        let history = MhlHistory {
+            root_path: PathBuf::from("/tmp/test"),
+            root_name: "test".to_string(),
+            chain: vec![MhlChainEntry {
+                sequence_nr: u32::MAX,
+                path: "9999.mhl".to_string(),
+                reference_hash: "c4".to_string(),
+            }],
+        };
+        assert!(history.checked_next_generation().is_err());
     }
 
     #[test]
@@ -756,6 +792,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn public_chain_verifier_rejects_manifest_path_traversal() {
+        let dir = tempfile::tempdir().unwrap();
+        let ascmhl = dir.path().join("ascmhl");
+        tokio::fs::create_dir(&ascmhl).await.unwrap();
+        let outside = dir.path().join("outside.mhl");
+        tokio::fs::write(&outside, b"outside").await.unwrap();
+        let entry = MhlChainEntry {
+            sequence_nr: 1,
+            path: "../outside.mhl".to_string(),
+            reference_hash: c4::hash_bytes(b"outside"),
+        };
+
+        let error = verify_chain_entry(&ascmhl, &entry).await.unwrap_err();
+        assert!(error.to_string().contains("escapes ascmhl directory"));
+    }
+
+    #[tokio::test]
+    async fn public_chain_entry_never_infers_sha256_from_digest_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let ascmhl = dir.path().join("ascmhl");
+        tokio::fs::create_dir(&ascmhl).await.unwrap();
+        tokio::fs::write(ascmhl.join("1.mhl"), b"manifest")
+            .await
+            .unwrap();
+        use sha2::{Digest, Sha256};
+        let mut sha = Sha256::new();
+        sha.update(b"manifest");
+        let entry = MhlChainEntry {
+            sequence_nr: 1,
+            path: "1.mhl".to_string(),
+            reference_hash: format!("{:x}", sha.finalize()),
+        };
+
+        assert!(!verify_chain_entry(&ascmhl, &entry).await.unwrap());
+    }
+
+    #[tokio::test]
     async fn test_load_existing_history() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("TestMedia");
@@ -827,5 +900,55 @@ mod tests {
         // Chain verification should detect tampering
         let results = verify_chain(&history).await.unwrap();
         assert!(!results[0].1); // should fail
+
+        // Loading history for append must also refuse tampered chain
+        let err = load_or_create_history(&root).await.unwrap_err();
+        assert!(err.to_string().contains("failed chain verification"));
+    }
+
+    #[tokio::test]
+    async fn test_load_history_refuses_orphan_ascmhl_without_chain() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("OrphanMedia");
+        let ascmhl = root.join(ASCMHL_DIR_NAME);
+        tokio::fs::create_dir_all(&ascmhl).await.unwrap();
+        tokio::fs::write(ascmhl.join("0001_orphan.mhl"), b"<hashlist/>")
+            .await
+            .unwrap();
+
+        let err = load_or_create_history(&root).await.unwrap_err();
+        assert!(err.to_string().contains("missing ascmhl_chain.xml"));
+    }
+
+    #[tokio::test]
+    async fn test_generated_manifest_omits_mislabeled_roothash() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("CleanRoot");
+        tokio::fs::create_dir_all(&root).await.unwrap();
+
+        let mut history = load_or_create_history(&root).await.unwrap();
+        let mut file_hashes = HashMap::new();
+        file_hashes.insert(
+            "clip.mov".to_string(),
+            vec![HashResult {
+                algorithm: HashAlgorithm::XXH64,
+                hex_digest: "0ea03b369a463d9d".to_string(),
+            }],
+        );
+        let mut file_metadata = HashMap::new();
+        file_metadata.insert("clip.mov".to_string(), (4u64, Utc::now()));
+
+        let manifest_path = create_generation(
+            &mut history,
+            &file_hashes,
+            &file_metadata,
+            MhlProcessType::Transfer,
+            &MhlConfig::default(),
+        )
+        .await
+        .unwrap();
+        let xml = tokio::fs::read_to_string(&manifest_path).await.unwrap();
+        assert!(!xml.contains("<roothash>"));
+        assert!(xml.contains("0ea03b369a463d9d"));
     }
 }

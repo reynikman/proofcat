@@ -1,8 +1,14 @@
 # Product roadmap
 
-ProofCat is an offline, cross-platform DIT workstation. Its public claims
-are limited to guarantees demonstrated by the fault suite, ASC MHL conformance
-tests and published benchmark protocol.
+ProofCat is an offline, cross-platform DIT workstation. Its public claims are
+limited to guarantees demonstrated by the fault suite, ASC MHL conformance
+tests and published release records.
+
+For what already ships in `v0.3.0` and `v0.4.0`, see
+[`implementation-status.md`](implementation-status.md),
+[`CHANGELOG.md`](../CHANGELOG.md) and
+[`release-evidence-v0.4.0.md`](release-evidence-v0.4.0.md). This document
+tracks only product direction, guardrails and upcoming releases (`v0.5+`).
 
 ## Product direction
 
@@ -10,82 +16,95 @@ tests and published benchmark protocol.
 2. Produce durable, independently verified replicas and evidence that can be
    inspected without the desktop UI.
 3. Make every offload job easy to revisit and support: searchable job history,
-   readable event details and an evidence-oriented support bundle.
+   readable event details and a fail-closed redacted support bundle.
 4. Add useful set metadata: thumbnails, camera/reel/timecode, operator notes,
    iXML/BWF sound reports and camera-to-sound sync checks.
 5. Export open post-production handoff formats such as ALE, FCPXML, CSV and CDL.
 6. Keep media, metadata and crash reporting local/offline by default.
 
-## Implemented baseline (audited 2026-07-15)
-
-These are already part of the transport core and are not new v0.4 scope:
-
-- source volume identity, physical-volume topology and the `SAFE_TO_FORMAT`
-  physical-volume gate;
-- source snapshot/fingerprint binding, recursive source scan and destination
-  free-space preflight;
-- ArchiveMax source pre-read, per-destination independent readback, repair,
-  checkpointed resume and fail-closed verdicts;
-- ASC MHL generation/chain writing, verify-all-generations and the existing UI
-  action to re-verify an archive by MHL;
-- checkpoint jobs/tasks/events, JSON/HTML/CSV/TXT evidence and canonical
-  destination evidence files.
-
-The remaining gap is the operator-facing history/catalog and comparison layer:
-the backend can load one job, but the UI does not yet provide a searchable list
-of all jobs, cross-job archive comparison or restore planning.
-
 ## Release order
 
-- `v0.3.0`: ArchiveMax, real resume, repair, evidence reports, ASC MHL, and
-  the completed macOS and Windows fault/physical-media matrix.
-- Next (`v0.4`): job history with a job-centric detail view, incremental
-  archive, MHL history/diff, operator/project notes, thumbnail contact sheets
-  and original timestamp preservation. Add a portable support bundle containing
-  canonical evidence/report data, job events, tool versions and redacted
-  diagnostics; it must never include source media by default. Add a
-  non-destructive **Source Health & Readiness** card (see below).
-- Later: BWF/iXML validation, camera presets, metadata handoff and measured
-  tuning of the existing bounded SSD-only small-file concurrency.
+| Release | Focus | Status |
+|---|---|---|
+| `v0.3.0` | ArchiveMax, real resume, repair, evidence reports, ASC MHL, physical macOS/Windows matrix | Shipped ([record](release-evidence-v0.3.0.md)) |
+| `v0.4.0` | Job history, Source Health & Readiness, incremental forecast, MHL history/diff, operator notes, contact sheets, redacted support bundle, original timestamps, hardened evidence/verdict/path confinement | Shipped ([record](release-evidence-v0.4.0.md)) |
+| `v0.5` | **The archive as a catalog** — history search/filtering, standing media overview, copy catalog, cross-archive comparison, dry-run, restore planning, camera presets | Next |
+| `v0.6` | **Measured metadata & post-production handoff** — camera/reel/TC extraction, BWF/iXML sound reports, sync checks, ALE/FCPXML/CSV/CDL export, measured SSD small-file tuning | Planned |
+| `v0.7` | **Proving the archive over time** — decodability checks, scheduled re-verification, restore drills, local-network shared catalog | Planned |
 
 ## Competitive guardrails
-
-The public Video Commander roadmap was reviewed for reusable product patterns.
-We adopt the job-centric history and supportability pattern, but implement it
-around ProofCat's checkpoint, MHL and evidence contract rather than copying
-their UI or private code.
 
 - Canary releases may be used later for non-safety UI and updater changes only.
   A canary must never weaken or ambiguously expose the `SAFE_TO_FORMAT` gate.
 - Remote URLs, S3/browser sources, cloud workflows, transcoding, VMAF and
-  HLS/DASH packaging stay outside the near-term roadmap. They solve a different
-  streaming-engineering problem and conflict with ProofCat's offline-first
-  evidence boundary.
+  HLS/DASH packaging stay outside the roadmap. They conflict with ProofCat's
+  offline-first evidence boundary.
 - Automatic FFmpeg installation is not a roadmap item. Native tools remain
   pinned, license-checked, checksum-pinned and provenance-attested.
 - Deep MP4 box/sample inspection is deferred until a concrete DIT workflow
-  proves the need; it is not allowed to displace delivery proof or archive
-  safety work.
+  proves the need; it must not displace delivery proof or archive safety work.
 
-## Source Health & Readiness (v0.4, non-destructive)
+## The archive as a catalog (v0.5)
 
-This is a readiness report, not a promise that a removable flash device will
-last. It should show, when the OS exposes the data:
+Everything up to `v0.4.0` answers questions about one job. `v0.5` answers them
+about the whole archive:
 
-- device identity/topology, filesystem, mount/read-only state and total/used/
-  free capacity;
-- filesystem/mount sanity checks that are safe on the current platform;
-- best-effort SMART/health telemetry for HDD/SSD/NVMe (model, temperature,
-  power-on and critical attributes), with `Unavailable` treated as neutral for
-  USB flash cards and readers that do not pass SMART through;
-- the already implemented source scan and ArchiveMax pre-read result as the
-  actual evidence that this particular source was readable for this offload.
+- **search and filtering over the history** by project, shoot day, reel,
+  operator, source volume, date and verdict;
+- **a standing media overview:** list every attached volume with the same
+  read-only assessment as Source Health & Readiness — identity, filesystem,
+  write protection, capacity, best-effort health and newest checkpointed job —
+  without starting an offload;
+- **a catalog of copies** answering *where else does this material exist?* One
+  row per source listing every destination written by a checkpointed job and
+  when each was last verified;
+- **cross-archive comparison** between two destinations built from both ASC MHL
+  chains without reading media;
+- **a dry run** reporting what a job would read, write and overwrite, and
+  whether destinations have enough free space, before touching disk;
+- **restore planning:** given material needed back, identify which archives
+  hold it and which files each chain covers;
+- **camera presets** chosen once per camera rather than reassembled on every
+  shoot.
 
-The health result is evidence and a warning surface. It must never turn a green
-SMART result into `SAFE_TO_FORMAT`, and it must never block a copy solely
-because SMART is unavailable. A later version may expose an explicit advanced
-flash-capacity/authenticity test, but it must be clearly destructive and never
-run as part of normal offload.
+Boundary: a catalog records what was done, not what is readable today. Only
+verification reads bytes. The catalog deletes nothing, never recommends
+deletion, and never produces `SAFE_TO_FORMAT`.
 
-Performance numbers are not product promises until reproduced by the checked-in
-benchmark harness on the published hardware/media matrix.
+## Measured metadata and post-production handoff (v0.6)
+
+- Camera, reel, timecode, resolution, codec and frame rate read from the media;
+- BWF/iXML validation, shoot sound reports and camera-to-sound sync checks;
+- Export to ALE, FCPXML, CSV and CDL;
+- Measured tuning of the existing bounded SSD-only small-file concurrency via
+  the benchmark harness.
+
+Boundary: operator notes and file-declared metadata stay clearly separated,
+because neither is proof. Sound reports and sync checks warn without blocking
+copying or altering offload verdicts.
+
+QC definitions remain explicit:
+
+- **QC of the copy** (shipped): independent readback and hash comparison
+  (`SAFE_TO_FORMAT`).
+- **QC of metadata** (`v0.6`): whether files declare expected set/delivery
+  fields.
+- **QC of the image** (dropped frames, flash bands, black/frozen frames):
+  outside this scope when it would displace archive safety; contact sheets
+  remain the lightweight visual check.
+
+## Proving the archive over time (v0.7)
+
+- **Decodability checks:** read each file through a decoder end to end to catch
+  truncated recordings or cut-off tails (structural check, reported alongside
+  hash verification, never replacing it);
+- **Scheduled re-verification:** re-read stored copies on a schedule and keep a
+  per-destination verification history;
+- **Restore drills:** rehearsed restore confirming material actually comes back
+  intact;
+- **Local-network shared catalog:** merge histories between workstations on set
+  without any cloud service.
+
+Boundary: nothing in `v0.7` softens verification or raises a job to
+`SAFE_TO_FORMAT`. Performance claims require reproduction on the checked-in
+benchmark harness.

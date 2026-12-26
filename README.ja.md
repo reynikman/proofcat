@@ -65,7 +65,7 @@
 |---|---|
 | `SAFE TO FORMAT` は正確には何を意味する？ | [Safety contract](docs/offload-guarantees.md) |
 | コピーと検証の仕組みは？ | [Technical documentation](docs/TECHNICAL.md) |
-| 実機テストの結果は？ | [Hardware test report](docs/TEST_REPORT.md) |
+| 実機テストの結果は？ | [v0.4.0 release record](docs/release-evidence-v0.4.0.md) · [v0.3.0 hardware report](docs/TEST_REPORT.md) |
 | 境界とリスクは？ | [Threat model](docs/threat-model.md) |
 | 既存ツールとの比較は？ | [Honest comparison](docs/COMPARISON.md) |
 | ビルドまたは貢献するには？ | [Contributing](CONTRIBUTING.md) |

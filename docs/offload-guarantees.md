@@ -23,10 +23,15 @@ destinations, MHL was disabled/unavailable, or an operator warning remains.
 ### `SAFE_TO_FORMAT`
 
 `ARCHIVE_VERIFIED` plus at least two distinct, platform-confirmed physical
-destination devices, a persisted
-ASC MHL on every destination, a local evidence snapshot and no unresolved
-warning. This is the only verdict that may tell the operator the card can be
-formatted.
+destination devices (re-confirmed before finalization), a persisted ASC MHL on
+every destination, an atomically committed persistent local SQLite evidence
+snapshot, and zero unresolved warnings (evaluated strictly after all file copy,
+timestamp restore, volume re-confirmation and optional auto-eject operations).
+This is the only verdict that may tell the operator the card can be formatted.
+
+Opening a historical job record or running a manual re-verification that fails
+or is interrupted revokes any live "safe to format" instruction in the UI until
+current destinations pass verification cleanly with matching volume identities.
 
 ### `FAILED`
 
@@ -70,3 +75,11 @@ per-device defaults cap SSD/NVMe at four and the global memory budget is 512 MiB
   identifiers remain a residual platform limitation.
 - A 0-byte source file is preserved but leaves an operator warning, preventing
   `SAFE_TO_FORMAT` until reviewed.
+- Original file and folder timestamps are metadata, not byte-integrity evidence:
+  failing to restore a timestamp cannot turn a verified copy into `FAILED`, but
+  adds an operator warning that withholds `SAFE_TO_FORMAT` (`ARCHIVE_VERIFIED`).
+- Source symbolic links are never followed; when encountered, an operator
+  warning is recorded and `SAFE_TO_FORMAT` is withheld.
+- Appending a new ASC MHL generation to a legacy SHA-256 chain, a tampered
+  chain or an orphan `ascmhl/` directory without `ascmhl_chain.xml` is refused
+  during preflight before any media bytes are written.

@@ -34,6 +34,9 @@ src-tauri/tools/ff-lgpl-windows
 # Tauri generated schemas (regenerated on build)
 src-tauri/gen/schemas
 
+# Local agent/tooling caches, rebuilt per machine
+.serena/
+
 # Packaged installers pulled from build hosts (artifacts, not source)
 dist-win
 
@@ -50,3 +53,6 @@ release-artifacts/
 .env
 .env.*
 !.env.example
+
+# CI-кеш базы уязвимостей RustSec (см. .gitlab-ci.yml)
+.cache/

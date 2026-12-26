@@ -24,10 +24,16 @@ public release record adds physical-media results to this matrix.
 | Zero-byte media | preserve and verify, but require operator review | `archive_max_zero_byte_media_requires_operator_review` |
 | Parallel paths alias one disk | share one scheduler queue; no false concurrency | `aliases_on_one_physical_device_share_the_same_queue` |
 | SSD small-file concurrency | bounded 1..4 effective workers, complete MHL | `fast_parallel_small_file_copy_is_ssd_only_bounded_and_complete` |
+| Unrestorable folder/file timestamp (ACL, pre-1980 on exFAT, symlink) | byte integrity stays `ARCHIVE_VERIFIED`; warning withholds `SAFE_TO_FORMAT` | `a_folder_that_cannot_be_restored_is_a_warning_not_a_failure`, `a_date_before_1970_does_not_wrap_into_the_future`, `destination_symlink_cannot_redirect_timestamp_restore_outside_root` |
+| Non-persistent SQLite DB (`:memory:`) or missing job row on finalization | refuse `SAFE_TO_FORMAT` / fail atomic commit | `memory_db_is_not_persistent_and_atomic_finalize_requires_existing_job` |
+| Empty/truncated MHL manifest or tampered chain before append | verification fails (`success=false`); append refused before copying media | `rejects_empty_manifest_truncated_xml_and_preserves_path_whitespace`, `test_chain_tamper_detection`, `test_load_history_refuses_orphan_ascmhl_without_chain` |
+| Failed re-verification or historical snapshot in UI | revoke live `SAFE_TO_FORMAT` instruction; show keep-source warning | `computeSafeToFormatUiState withholds SAFE_TO_FORMAT on warnings, failed reverify, or history view` |
 
 Recorded on real media for the v0.3.0 release: cable disconnect/reconnect
 (during copy and read-back), real disk-full, wrong physical disk at resume, the
 macOS/Windows filesystem matrix (including real NTFS) and the 24-hour soak. See
-[`TEST_REPORT.md`](TEST_REPORT.md) (macOS matrix + Windows W1–W6 + soak) and the
-exact-SHA provenance in [`release-evidence-v0.3.0.md`](release-evidence-v0.3.0.md).
+[`TEST_REPORT.md`](TEST_REPORT.md) (macOS matrix + Windows W1–W6 + soak) and
+[`release-evidence-v0.3.0.md`](release-evidence-v0.3.0.md). For v0.4.0 physical
+Windows qualification and platform boundaries, see
+[`release-evidence-v0.4.0.md`](release-evidence-v0.4.0.md).
 The 100 GB benchmark remains a known follow-up.

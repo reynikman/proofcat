@@ -77,10 +77,11 @@ pub enum FileConflictPolicy {
 pub struct CopyEngineConfig {
     /// Buffer size for reading (default: 4MB)
     pub buffer_size: usize,
-    /// Maximum retry count on failure
-    pub max_retries: u32,
-    /// Enable cascading copy
-    pub cascading_enabled: bool,
+    // No `max_retries` or `cascading_enabled` here. Both were declared, given a
+    // default and never read by anything. A retry count of 3 on a struct that
+    // never retries reads as a promise the copy engine does not keep; retries
+    // are real, but they live in the orchestrator's repair loop, which counts
+    // its attempts in the checkpoint database and reports them as evidence.
     /// Hash algorithms to use for inline verification
     pub hash_algorithms: Vec<HashAlgorithm>,
     /// Policy for handling existing destination files
@@ -92,8 +93,6 @@ impl Default for CopyEngineConfig {
     fn default() -> Self {
         Self {
             buffer_size: 4 * 1024 * 1024, // 4MB
-            max_retries: 3,
-            cascading_enabled: false,
             hash_algorithms: vec![HashAlgorithm::XXH64],
             conflict_policy: FileConflictPolicy::SkipIfVerified,
         }
@@ -112,6 +111,9 @@ pub struct CopyFileResult {
     #[serde(default)]
     pub skipped: bool,
     pub error: Option<String>,
+    /// Metadata preservation errors; byte copy and verification still succeeded.
+    #[serde(default)]
+    pub metadata_warnings: Vec<String>,
 }
 
 /// Runtime control for pause/cancel and progress reporting during copy.
@@ -267,6 +269,12 @@ async fn should_skip_conflict(
     if policy == FileConflictPolicy::Overwrite {
         return (false, source_hash);
     }
+    if let Ok(sym_meta) = tokio::fs::symlink_metadata(dest).await {
+        if sym_meta.file_type().is_symlink() {
+            // Never skip or trust a symbolic link at the destination path.
+            return (false, source_hash);
+        }
+    }
     if let Ok(meta) = tokio::fs::metadata(dest).await {
         match policy {
             FileConflictPolicy::SkipAlways => (true, source_hash),
@@ -322,7 +330,31 @@ pub async fn copy_file_single(
         .await
         .with_context(|| format!("Cannot read source file: {:?}", source))?;
     let file_size = source_metadata.len();
-    let source_modified = source_metadata.modified().ok();
+    let mut source_time_warnings = Vec::new();
+    let source_modified = match source_metadata.modified() {
+        Ok(time) => Some(time),
+        Err(error) => {
+            source_time_warnings.push(format!(
+                "Could not read source modification time for {}: {error}",
+                source.display()
+            ));
+            None
+        }
+    };
+    let source_created = match source_metadata.created() {
+        Ok(time) => Some(time),
+        Err(error) => {
+            if crate::offload::timestamps::CREATION_TIME_SUPPORTED
+                && error.kind() != std::io::ErrorKind::Unsupported
+            {
+                source_time_warnings.push(format!(
+                    "Could not read source creation time for {}: {error}",
+                    source.display()
+                ));
+            }
+            None
+        }
+    };
 
     // Check conflict policy (hash-based verification for SkipIfVerified)
     let (should_skip, _) = should_skip_conflict(
@@ -335,6 +367,14 @@ pub async fn copy_file_single(
     )
     .await;
     if should_skip {
+        let mut metadata_warnings = source_time_warnings;
+        if config.conflict_policy == FileConflictPolicy::SkipIfVerified {
+            metadata_warnings.extend(crate::offload::timestamps::restore_file_times(
+                dest,
+                source_modified,
+                source_created,
+            ));
+        }
         return Ok(CopyFileResult {
             source_path: source.to_path_buf(),
             dest_path: dest.to_path_buf(),
@@ -343,6 +383,7 @@ pub async fn copy_file_single(
             success: true,
             skipped: true,
             error: None,
+            metadata_warnings,
         });
     }
 
@@ -386,7 +427,12 @@ pub async fn copy_file_single(
         );
     }
 
-    writer.finalize_with_mtime(source_modified).await?;
+    let mut metadata_warnings = source_time_warnings;
+    metadata_warnings.extend(
+        writer
+            .finalize_with_times(source_modified, source_created)
+            .await?,
+    );
 
     Ok(CopyFileResult {
         source_path: source.to_path_buf(),
@@ -396,6 +442,7 @@ pub async fn copy_file_single(
         success: true,
         skipped: false,
         error: None,
+        metadata_warnings,
     })
 }
 
@@ -416,13 +463,38 @@ pub async fn copy_file_multi(
         .await
         .with_context(|| format!("Cannot read source file: {:?}", source))?;
     let file_size = source_metadata.len();
-    let source_modified = source_metadata.modified().ok();
+    let mut source_time_warnings = Vec::new();
+    let source_modified = match source_metadata.modified() {
+        Ok(time) => Some(time),
+        Err(error) => {
+            source_time_warnings.push(format!(
+                "Could not read source modification time for {}: {error}",
+                source.display()
+            ));
+            None
+        }
+    };
+    let source_created = match source_metadata.created() {
+        Ok(time) => Some(time),
+        Err(error) => {
+            if crate::offload::timestamps::CREATION_TIME_SUPPORTED
+                && error.kind() != std::io::ErrorKind::Unsupported
+            {
+                source_time_warnings.push(format!(
+                    "Could not read source creation time for {}: {error}",
+                    source.display()
+                ));
+            }
+            None
+        }
+    };
 
     // Check conflict policy for each destination — track which ones to skip.
     // Source hash is computed once and reused across all destinations.
     let mut skip_flags = Vec::with_capacity(destinations.len());
     let mut any_needs_copy = false;
     let mut cached_source_hash: Option<u128> = None;
+    let preserve_skipped_times = config.conflict_policy == FileConflictPolicy::SkipIfVerified;
     for dest in destinations {
         let (skip, src_hash) = should_skip_conflict(
             source,
@@ -444,14 +516,25 @@ pub async fn copy_file_multi(
     if !any_needs_copy {
         return Ok(destinations
             .iter()
-            .map(|dest| CopyFileResult {
-                source_path: source.to_path_buf(),
-                dest_path: dest.clone(),
-                bytes_copied: 0,
-                hash_results: vec![],
-                success: true,
-                skipped: true,
-                error: None,
+            .map(|dest| {
+                let mut metadata_warnings = source_time_warnings.clone();
+                if preserve_skipped_times {
+                    metadata_warnings.extend(crate::offload::timestamps::restore_file_times(
+                        dest,
+                        source_modified,
+                        source_created,
+                    ));
+                }
+                CopyFileResult {
+                    source_path: source.to_path_buf(),
+                    dest_path: dest.clone(),
+                    bytes_copied: 0,
+                    hash_results: vec![],
+                    success: true,
+                    skipped: true,
+                    error: None,
+                    metadata_warnings,
+                }
             })
             .collect());
     }
@@ -493,6 +576,15 @@ pub async fn copy_file_multi(
                         success: true,
                         skipped: true,
                         error: None,
+                        metadata_warnings: if preserve_skipped_times {
+                            crate::offload::timestamps::restore_file_times(
+                                dest,
+                                source_modified,
+                                source_created,
+                            )
+                        } else {
+                            Vec::new()
+                        },
                     }
                 } else {
                     CopyFileResult {
@@ -507,6 +599,7 @@ pub async fn copy_file_multi(
                                 .clone()
                                 .unwrap_or_else(|| "Destination unavailable".to_string()),
                         ),
+                        metadata_warnings: Vec::new(),
                     }
                 }
             })
@@ -563,6 +656,15 @@ pub async fn copy_file_multi(
                 success: true,
                 skipped: true,
                 error: None,
+                metadata_warnings: if preserve_skipped_times {
+                    crate::offload::timestamps::restore_file_times(
+                        &destinations[i],
+                        source_modified,
+                        source_created,
+                    )
+                } else {
+                    Vec::new()
+                },
             });
             continue;
         }
@@ -576,6 +678,7 @@ pub async fn copy_file_multi(
                 success: false,
                 skipped: false,
                 error: Some(err_msg.clone()),
+                metadata_warnings: Vec::new(),
             });
             continue;
         }
@@ -594,10 +697,14 @@ pub async fn copy_file_multi(
                     "Size mismatch: expected {} got {}",
                     file_size, bytes_written
                 )),
+                metadata_warnings: Vec::new(),
             });
         } else {
-            match writer.finalize_with_mtime(source_modified).await {
-                Ok(()) => {
+            match writer
+                .finalize_with_times(source_modified, source_created)
+                .await
+            {
+                Ok(metadata_warnings) => {
                     results.push(CopyFileResult {
                         source_path: source.to_path_buf(),
                         dest_path: destinations[i].clone(),
@@ -606,6 +713,7 @@ pub async fn copy_file_multi(
                         success: true,
                         skipped: false,
                         error: None,
+                        metadata_warnings,
                     });
                 }
                 Err(e) => {
@@ -617,6 +725,7 @@ pub async fn copy_file_multi(
                         success: false,
                         skipped: false,
                         error: Some(e.to_string()),
+                        metadata_warnings: Vec::new(),
                     });
                 }
             }
@@ -705,6 +814,72 @@ mod tests {
             .unix_seconds(),
             expected.unix_seconds()
         );
+    }
+
+    #[tokio::test]
+    async fn copy_preserves_source_creation_time() {
+        use crate::offload::timestamps::CREATION_TIME_SUPPORTED;
+        if !CREATION_TIME_SUPPORTED {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let source = create_test_file(dir.path(), "source.mov", b"born on set");
+        let destination = dir.path().join("destination.mov");
+        // A fresh file is born "now"; the point of the copy is that the replica
+        // is born when the original was, not when the shuttle was filled.
+        let expected = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        crate::offload::timestamps::set_created(&source, expected).unwrap();
+
+        copy_file_single(
+            &source,
+            &destination,
+            &CopyEngineConfig::default(),
+            &CopyControl::none(),
+        )
+        .await
+        .unwrap();
+
+        let created = std::fs::metadata(&destination)
+            .unwrap()
+            .created()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert_eq!(created, 1_600_000_000);
+    }
+
+    #[tokio::test]
+    async fn verified_existing_file_still_receives_source_creation_time() {
+        use crate::offload::timestamps::CREATION_TIME_SUPPORTED;
+        if !CREATION_TIME_SUPPORTED {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let source = create_test_file(dir.path(), "source.mov", b"same bytes");
+        let destination = create_test_file(dir.path(), "destination.mov", b"same bytes");
+        let expected = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_500_000_000);
+        let wrong = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        crate::offload::timestamps::set_created(&source, expected).unwrap();
+        crate::offload::timestamps::set_created(&destination, wrong).unwrap();
+
+        let result = copy_file_single(
+            &source,
+            &destination,
+            &CopyEngineConfig::default(),
+            &CopyControl::none(),
+        )
+        .await
+        .unwrap();
+        assert!(result.skipped);
+        let created = std::fs::metadata(&destination)
+            .unwrap()
+            .created()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert_eq!(created, 1_500_000_000);
     }
 
     #[tokio::test]
@@ -1042,8 +1217,17 @@ mod tests {
         }
 
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        let has_inflight_tmp = std::fs::read_dir(dest.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .any(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.contains(".proofcat-") && name.ends_with(".tmp"))
+            });
         assert!(
-            tmp.exists(),
+            has_inflight_tmp || tmp.exists(),
             "paused copy should keep the in-flight temp file"
         );
         assert!(

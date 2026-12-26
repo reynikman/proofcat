@@ -59,6 +59,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Offload engine docs guard
+        run: sh scripts/guard-offload-docs.sh
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -66,6 +70,9 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run lint
+      # scripts/run-tests.mjs fails loudly if tests/ is missing or contains zero *.test.mjs
+      # files (working identically on macOS, Linux and Windows).
+      - run: npm test
 
   bundled-tools:
     runs-on: macos-15
@@ -75,14 +82,38 @@ jobs:
 
   security-audit:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: rustsec/audit-check@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check licenses sources
+          tool: cargo-deny
+      # Здесь стояли два инструмента, и оба не работали.
+      #
+      # rustsec/audit-check@v2 падал на "Resource not accessible by integration":
+      # он создаёт check-run через API, а GITHUB_TOKEN в этом репозитории выдан
+      # только на чтение. Джоба была красной месяц — и, что важнее, из-за её
+      # падения шаг cargo-deny ниже не выполнялся НИ РАЗУ: гейт лицензий и
+      # источников существовал только в этом файле.
+      #
+      # Остался один инструмент: cargo-deny читает ту же базу RustSec, что и
+      # cargo-audit, но умеет считать граф зависимостей по платформам и заодно
+      # проверяет лицензии, источники и незакреплённые версии.
+      - run: cargo deny check advisories bans licenses sources
+      # Раннер здесь одноразовый, поэтому база RustSec всегда скачивается заново
+      # и застареть не может. Проверка возраста всё равно стоит: она ловит не
+      # устаревший кеш, а неудачную докачку, после которой cargo-deny всё равно
+      # печатает «advisories ok». Тот же скрипт и тот же порог, что на GitLab.
+      - name: Advisory database freshness
+        run: bash scripts/check-advisory-db-freshness.sh
+      # «advisories ok» — это данные только если те же самые правила отвергают
+      # настоящую уязвимость. В deny.toml есть фильтр платформ и пять разобранных
+      # исключений; расширить любое из них можно случайно, и гейт стал бы
+      # постоянно зелёным, ничего не проверяя.
+      - name: Advisory gate positive control
+        run: bash scripts/advisory-canary.sh
 
   secret-scan:
     runs-on: ubuntu-latest
@@ -106,5 +137,7 @@ jobs:
           format: cyclonedx-json
           output-file: proofcat.cdx.json
           upload-artifact: true
-      - name: Validate checked-in native SBOM
-        run: python3 -m json.tool sbom/native-tools.cdx.json >/dev/null
+      - name: Validate checked-in native SBOMs
+        run: |
+          python3 -m json.tool sbom/native-tools.cdx.json >/dev/null
+          python3 -m json.tool sbom/native-tools-windows.cdx.json >/dev/null

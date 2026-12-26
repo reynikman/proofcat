@@ -1,0 +1,12 @@
+# typos — проверка орфографии в идентификаторах, строках и комментариях.
+# Вендоренный exiftool не наш код: его .pod-справочники дают сотни ложных срабатываний.
+[files]
+extend-exclude = ["src-tauri/tools/", "*.pod"]
+
+[default.extend-words]
+# Осознанные, не опечатки.
+ordr = "ordr"          # короткая локальная переменная сортировки
+unparseable = "unparseable"
+fo = "fo"              # фикстура base64 в contact_sheet.rs
+ba = "ba"              # пара буферов ba/bb в chaos.rs
+thm = "thm"            # расширение файла-миниатюры камеры

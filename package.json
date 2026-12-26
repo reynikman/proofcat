@@ -1,7 +1,7 @@
 {
   "name": "proofcat",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "license": "MIT",
   "repository": "https://github.com/reynikman/proofcat",
   "type": "module",
@@ -9,7 +9,8 @@
     "tauri": "tauri",
     "lint": "eslint src",
     "lint:fix": "eslint src --fix",
-    "check": "node --check src/main.js"
+    "check": "node --check src/main.js",
+    "test": "node scripts/run-tests.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9",

@@ -20,11 +20,19 @@ for required in --disable-gpl --disable-nonfree --enable-ffmpeg --enable-ffprobe
   fi
 done
 filters=$("$binary" -hide_banner -filters 2>/dev/null)
-for required_filter in ebur128 blackdetect freezedetect; do
+# scale and thumbnail are what the contact sheet decodes with. An LGPL rebuild
+# that quietly drops one turns every clip into "no frame produced" — a wording
+# about the archive that would be a lie about the build.
+for required_filter in ebur128 blackdetect freezedetect scale thumbnail; do
   if ! grep -Eq "[[:space:]]${required_filter}[[:space:]]" <<<"$filters"; then
     echo "Release blocked: missing FFmpeg filter $required_filter" >&2
     exit 1
   fi
 done
+encoders=$("$binary" -hide_banner -encoders 2>/dev/null)
+if ! grep -Eq "[[:space:]]mjpeg[[:space:]]" <<<"$encoders"; then
+  echo "Release blocked: missing FFmpeg encoder mjpeg" >&2
+  exit 1
+fi
 
 echo "FFmpeg license gate passed"

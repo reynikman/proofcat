@@ -56,4 +56,30 @@ jobs:
           curl --fail --location --retry 5 --retry-all-errors \
             "https://github.com/$REPOSITORY/releases/latest/download/latest.json" \
             --output /tmp/latest.json
-          node -e "const feed = require('/tmp/latest.json'); if (!feed.platforms?.['darwin-aarch64'] || !feed.platforms?.['windows-x86_64']) process.exit(1)"
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          node -e "
+            const feed = require('/tmp/latest.json');
+            const expectedVersion = process.argv[1];
+            const expectedTag = process.argv[2];
+            const repo = process.argv[3];
+            if (feed.version !== expectedVersion) {
+              console.error('Version mismatch:', feed.version, '!=', expectedVersion);
+              process.exit(1);
+            }
+            const prefix = 'https://github.com/' + repo + '/releases/download/' + expectedTag + '/';
+            for (const [plat, suffix] of [['darwin-aarch64', '.app.tar.gz'], ['windows-x86_64', '_x64-setup.exe']]) {
+              const entry = feed.platforms?.[plat];
+              if (!entry || typeof entry.url !== 'string' || typeof entry.signature !== 'string') {
+                console.error('Missing platform entry:', plat);
+                process.exit(1);
+              }
+              if (!entry.url.startsWith(prefix) || !entry.url.endsWith(suffix)) {
+                console.error('Unexpected URL for', plat, ':', entry.url);
+                process.exit(1);
+              }
+              if (entry.signature.trim().length < 40) {
+                console.error('Malformed signature for', plat);
+                process.exit(1);
+              }
+            }
+          " "$version" "$TAG" "$REPOSITORY"

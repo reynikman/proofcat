@@ -8,6 +8,9 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+#[cfg(target_os = "macos")]
+const HEALTH_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Storage device type for IO scheduling
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub enum DeviceType {
@@ -199,9 +202,8 @@ fn windows_storage_device_identity(volume_guid: &str) -> Option<(String, DeviceT
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::Storage::FileSystem::{
-        BusTypeAta, BusTypeAtapi, BusTypeNvme, BusTypeRAID, BusTypeSas, BusTypeSata, BusTypeSd,
-        BusTypeUsb, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        OPEN_EXISTING,
+        BusTypeAta, BusTypeAtapi, BusTypeNvme, BusTypeSas, BusTypeSata, BusTypeSd, BusTypeUsb,
+        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
     use windows::Win32::System::Ioctl::{
         PropertyStandardQuery, StorageDeviceProperty, IOCTL_STORAGE_GET_DEVICE_NUMBER,
@@ -269,8 +271,6 @@ fn windows_storage_device_identity(volume_guid: &str) -> Option<(String, DeviceT
             DeviceType::SD
         } else if descriptor.BusType == BusTypeNvme {
             DeviceType::SSD
-        } else if descriptor.BusType == BusTypeRAID {
-            DeviceType::RAID
         } else if descriptor.BusType == BusTypeAta
             || descriptor.BusType == BusTypeAtapi
             || descriptor.BusType == BusTypeSata
@@ -279,8 +279,8 @@ fn windows_storage_device_identity(volume_guid: &str) -> Option<(String, DeviceT
         {
             DeviceType::Unknown
         } else {
-            // Virtual, file-backed, Storage Spaces and unknown bus types are
-            // deliberately not accepted as proof of physical independence.
+            // Virtual, file-backed, RAID/composite, Storage Spaces and unknown bus
+            // types are deliberately not accepted as proof of physical independence.
             return None;
         };
         Some((
@@ -294,31 +294,91 @@ fn windows_storage_device_identity(volume_guid: &str) -> Option<(String, DeviceT
 
 #[cfg(target_os = "macos")]
 fn macos_volume_identity(path: &Path) -> Option<(String, String, DeviceType, bool)> {
-    let diskutil = |target: &std::ffi::OsStr| {
-        std::process::Command::new("/usr/sbin/diskutil")
-            .arg("info")
-            .arg(target)
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-    };
+    parse_macos_diskutil_info(&macos_diskutil_info(path)?)
+}
 
-    // `diskutil info` accepts a mount point but rejects descendants such as
-    // `/Volumes/Card/project/day-01`. Resolve that descendant through POSIX
-    // `df` to its /dev/diskNsM device before asking diskutil for topology.
-    let output = diskutil(path.as_os_str()).or_else(|| {
-        let df = std::process::Command::new("/bin/df")
-            .arg("-P")
-            .arg(path)
-            .output()
-            .ok()?;
-        if !df.status.success() {
+#[cfg(target_os = "macos")]
+pub fn identify_volume_with_macos_info(path: &Path, info: Option<&str>) -> Result<VolumeIdentity> {
+    let canonical = std::fs::canonicalize(path)
+        .with_context(|| format!("Failed to resolve volume path {:?}", path))?;
+    let space = get_volume_space(&canonical)?;
+    let (key, fingerprint, device_type, is_physical) =
+        info.and_then(parse_macos_diskutil_info).unwrap_or_else(|| {
+            use std::os::unix::fs::MetadataExt;
+            let fallback = format!(
+                "dev:{}",
+                std::fs::metadata(&canonical)
+                    .map(|metadata| metadata.dev())
+                    .unwrap_or_default()
+            );
+            (fallback.clone(), fallback, DeviceType::Unknown, false)
+        });
+    Ok(VolumeIdentity {
+        key,
+        fingerprint,
+        path: canonical.to_string_lossy().into_owned(),
+        device_type,
+        total_bytes: space.total_bytes,
+        available_bytes: space.available_bytes,
+        is_physical,
+    })
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy)]
+enum MacosProbeTool {
+    Diskutil,
+    Df,
+}
+
+#[cfg(target_os = "macos")]
+fn macos_diskutil_info_with_runner(
+    path: &Path,
+    timeout: std::time::Duration,
+    mut run: impl FnMut(MacosProbeTool, &std::ffi::OsStr, std::time::Duration) -> Option<String>,
+) -> Option<String> {
+    let started = std::time::Instant::now();
+    let mut run_with_budget = |tool, target| {
+        let remaining = timeout.checked_sub(started.elapsed())?;
+        if remaining.is_zero() {
             return None;
         }
-        let device = macos_df_device(&String::from_utf8_lossy(&df.stdout))?;
-        diskutil(std::ffi::OsStr::new(&device))
-    })?;
-    parse_macos_diskutil_info(&String::from_utf8_lossy(&output.stdout))
+        run(tool, target, remaining)
+    };
+
+    if let Some(info) = run_with_budget(MacosProbeTool::Diskutil, path.as_os_str()) {
+        return Some(info);
+    }
+    let df = run_with_budget(MacosProbeTool::Df, path.as_os_str())?;
+    let device = macos_df_device(&df)?;
+    run_with_budget(MacosProbeTool::Diskutil, std::ffi::OsStr::new(&device))
+}
+
+/// Raw `diskutil info` block for the volume behind `path`. Shared with the
+/// health probe so the descendant-path fallback below exists only once.
+#[cfg(target_os = "macos")]
+pub fn macos_diskutil_info(path: &Path) -> Option<String> {
+    // `diskutil info` accepts a mount point but rejects descendants such as
+    // `/Volumes/Card/project/day-01`. Resolve that descendant through POSIX
+    // `df` to its /dev/diskNsM device. All fallback commands share one deadline.
+    macos_diskutil_info_with_runner(path, HEALTH_PROBE_TIMEOUT, |tool, target, timeout| {
+        let mut command = match tool {
+            MacosProbeTool::Diskutil => {
+                let mut command = std::process::Command::new("/usr/sbin/diskutil");
+                command.arg("info").arg(target);
+                command
+            }
+            MacosProbeTool::Df => {
+                let mut command = std::process::Command::new("/bin/df");
+                command.arg("-P").arg(target);
+                command
+            }
+        };
+        super::command_runner::output_with_timeout(&mut command, timeout)
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -369,7 +429,28 @@ fn parse_macos_diskutil_info(info: &str) -> Option<(String, String, DeviceType, 
         .unwrap_or_default()
         .eq_ignore_ascii_case("yes")
         || protocol.contains("disk image")
-        || protocol.contains("virtual");
+        || protocol.contains("virtual")
+        || protocol.contains("network")
+        || protocol.contains("smb")
+        || protocol.contains("nfs")
+        || protocol.contains("afp");
+    // Fail closed: require positive confirmation of a known physical transport
+    // protocol rather than treating missing Protocol/Virtual fields as physical.
+    let confirmed_physical_protocol = !protocol.is_empty()
+        && !virtual_media
+        && (protocol.contains("apple fabric")
+            || protocol.contains("usb")
+            || protocol.contains("sata")
+            || protocol.contains("nvme")
+            || protocol.contains("pci")
+            || protocol.contains("secure digital")
+            || protocol.contains("sd")
+            || protocol.contains("thunderbolt")
+            || protocol.contains("sas")
+            || protocol.contains("ata")
+            || protocol.contains("scsi")
+            || protocol.contains("firewire")
+            || protocol.contains("fibre"));
     let device_type = if protocol.contains("secure digital")
         || protocol.contains("sd")
         || removable.contains("removable")
@@ -384,7 +465,7 @@ fn parse_macos_diskutil_info(info: &str) -> Option<(String, String, DeviceType, 
         format!("mac-physical:{physical}"),
         fingerprint,
         device_type,
-        !virtual_media,
+        confirmed_physical_protocol,
     ))
 }
 
@@ -679,6 +760,105 @@ Volume UUID: 11111111-2222-3333-4444-555555555555\n";
 
     #[cfg(target_os = "macos")]
     #[test]
+    fn macos_diskutil_fallbacks_share_one_deadline() {
+        use std::time::{Duration, Instant};
+
+        // What this proves is that the three probes draw from one budget rather
+        // than each getting a fresh one: `remaining` must shrink from call to
+        // call. That property is logical, so it is asserted logically.
+        //
+        // It deliberately no longer tries to spend the budget down to nothing.
+        // The earlier version slept 35ms out of a 90ms deadline on each of
+        // three calls and then asserted the third still ran, leaving no slack
+        // at all. That held on an idle Mac and failed the first time it ever
+        // reached CI, because `thread::sleep` overshoots on a loaded shared
+        // runner. A test that goes red when the machine is busy reports the
+        // machine rather than the code, and it teaches everyone to re-run it
+        // until it passes — which is how a gate stops meaning anything.
+        //
+        // Exhaustion keeps its own two tests below, and those are sound for
+        // the opposite reason: they sleep the whole remaining budget, so
+        // oversleeping can only make the exhaustion they assert more certain.
+        let deadline = Duration::from_millis(500);
+        let mut calls = Vec::new();
+        let started = Instant::now();
+        let info = macos_diskutil_info_with_runner(
+            Path::new("/Volumes/Card/project"),
+            deadline,
+            |tool, target, remaining| {
+                calls.push((remaining, target.to_string_lossy().into_owned()));
+                std::thread::sleep(Duration::from_millis(5));
+                match tool {
+                    MacosProbeTool::Diskutil if calls.len() == 1 => None,
+                    MacosProbeTool::Df => Some(
+                        "Filesystem 512-blocks Used Available Capacity Mounted on\n/dev/disk4s1 1 1 1 1% /Volumes/Card\n"
+                            .to_string(),
+                    ),
+                    MacosProbeTool::Diskutil => Some("Device Identifier: disk4s1\n".to_string()),
+                }
+            },
+        );
+
+        assert!(info.is_some());
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[2].1, "/dev/disk4s1");
+        // One budget, shared: no probe is handed more than the whole deadline,
+        // and each sees strictly less of it than the probe before.
+        assert!(calls[0].0 <= deadline);
+        assert!(calls.windows(2).all(|pair| pair[1].0 < pair[0].0));
+        assert!(started.elapsed() < deadline);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_diskutil_stops_after_the_first_probe_exhausts_the_deadline() {
+        use std::time::Duration;
+
+        let mut calls = 0;
+        let info = macos_diskutil_info_with_runner(
+            Path::new("/Volumes/Card/project"),
+            Duration::from_millis(20),
+            |_tool, _target, remaining| {
+                calls += 1;
+                std::thread::sleep(remaining);
+                None
+            },
+        );
+
+        assert!(info.is_none());
+        assert_eq!(calls, 1);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_diskutil_stops_after_df_exhausts_the_deadline() {
+        use std::time::Duration;
+
+        let mut calls = 0;
+        let info = macos_diskutil_info_with_runner(
+            Path::new("/Volumes/Card/project"),
+            Duration::from_millis(20),
+            |tool, _target, remaining| {
+                calls += 1;
+                match tool {
+                    MacosProbeTool::Diskutil => None,
+                    MacosProbeTool::Df => {
+                        std::thread::sleep(remaining);
+                        Some(
+                            "Filesystem 512-blocks Used Available Capacity Mounted on\n/dev/disk4s1 1 1 1 1% /Volumes/Card\n"
+                                .to_string(),
+                        )
+                    }
+                }
+            },
+        );
+
+        assert!(info.is_none());
+        assert_eq!(calls, 2);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn macos_fat32_card_is_physical_without_apfs_metadata() {
         let info = "\
 Device Identifier: disk4s1\n\
@@ -736,6 +916,17 @@ Virtual: Yes\n\
 Removable Media: Fixed\n";
         let (key, _, _, is_physical) = parse_macos_diskutil_info(info).unwrap();
         assert_eq!(key, "mac-physical:disk9");
+        assert!(!is_physical);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_missing_protocol_fails_closed_as_non_physical() {
+        let info = "\
+Device Identifier: disk8s1\n\
+Part of Whole: disk8\n\
+Removable Media: Fixed\n";
+        let (_, _, _, is_physical) = parse_macos_diskutil_info(info).unwrap();
         assert!(!is_physical);
     }
 }

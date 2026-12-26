@@ -23,8 +23,11 @@ before relying on a verdict in production.
 1. ProofCat fingerprints the source and destination media and records the job.
 2. It reads the source before copying, then reads it again while copying.
 3. It independently reads every destination back from disk.
-4. It persists ASC MHL plus JSON, HTML, CSV and TXT evidence.
-5. It grants `SAFE_TO_FORMAT` only after every required gate is satisfied.
+4. It persists ASC MHL plus canonical JSON evidence beside each successful
+   destination; HTML, CSV and TXT views can be exported on demand from that
+   snapshot.
+5. It grants `SAFE_TO_FORMAT` only after every required gate is satisfied and
+   the persistent local SQLite evidence transaction has committed.
 
 The implementation is fail-closed: an interrupted, ambiguous or unproven job
 must not produce a stronger verdict. The detailed adversary model and residual
@@ -34,10 +37,11 @@ risks are in the [threat model](threat-model.md).
 
 | Subject | Reference |
 |---|---|
-| Real macOS and Windows hardware matrix, disconnect, disk-swap, disk-full, kill/resume and 24-hour soak | [Hardware test report](TEST_REPORT.md) |
+| v0.4.0 artifact and physical-evidence provenance | [v0.4.0 Release evidence](release-evidence-v0.4.0.md) |
+| v0.3.0 artifact and physical-evidence provenance | [v0.3.0 Release evidence](release-evidence-v0.3.0.md) |
+| Historical v0.3.0 macOS/Windows hardware matrix, disconnect, disk-swap, disk-full, kill/resume and 24-hour soak | [Hardware test report](TEST_REPORT.md) |
 | Fault cases covered in the automated suite | [Fault matrix](fault-matrix.md) |
 | Performance measurement method | [Benchmark protocol](benchmark-protocol.md) |
-| v0.3.0 artifact and physical-evidence provenance | [Release evidence](release-evidence-v0.3.0.md) |
 | Third-party source and licence boundary | [Third-party notices](../THIRD_PARTY_NOTICES.md) |
 
 ProofCat does not promise protection from malicious firmware, a compromised host,
@@ -60,14 +64,14 @@ updater key embedded in the app.
 
 The feed uses the macOS `.app.tar.gz` archive and the Windows NSIS `.exe` — the
 formats the Tauri updater can install. The DMG and MSI remain the simple direct
-downloads. Their `.sig` and `SHA256SUMS` companions are retained for integrity
-verification, but they do not make the release page's updater feed larger or
-change which package the app installs.
+downloads. The macOS `.app.tar.gz.sig`, Windows `.msi.sig` and `-setup.exe.sig`,
+plus both platform `SHA256SUMS` manifests are published for integrity
+verification.
 
 For stable releases, GitHub generates `latest.json` from the two updater
 signatures and rejects a signature associated with a different public key.
 The workflow then fetches the public feed to confirm that both platform records
-are available. See the release process in
+are available. See the authoritative owner runbook in
 [`RELEASE.md`](../RELEASE.md#auto-update-delivery-contract).
 
 Tauri updater signing is not Apple Developer ID signing/notarization or Windows

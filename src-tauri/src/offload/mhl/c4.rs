@@ -2,6 +2,7 @@
 // https://github.com/ascmitc/mhl/blob/main/ascmhl/hasher.py
 
 use sha2::{Digest, Sha512};
+use std::io::Read;
 
 const CHARSET: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const ENCODED_DIGEST_LEN: usize = 88;
@@ -9,6 +10,24 @@ const ENCODED_DIGEST_LEN: usize = 88;
 /// Compute the C4ID used by ASC MHL to reference manifest files.
 pub(crate) fn hash_bytes(data: &[u8]) -> String {
     let digest = Sha512::digest(data);
+    encode_digest(digest.as_slice())
+}
+
+pub(crate) fn hash_reader(mut reader: impl Read) -> std::io::Result<String> {
+    let mut hasher = Sha512::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(encode_digest(hasher.finalize().as_slice()))
+}
+
+/// Encode an already-computed SHA-512 digest as the canonical C4ID string.
+pub(crate) fn encode_digest(digest: &[u8]) -> String {
     let mut number = digest.to_vec();
     let mut encoded = Vec::with_capacity(ENCODED_DIGEST_LEN);
 

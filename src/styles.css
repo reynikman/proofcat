@@ -531,7 +531,9 @@ mark.cur { outline: 2px solid var(--accent); }
 }
 .off-head #off-close { justify-self: start; }
 .off-head-title { justify-self: center; font-size: 22px; font-weight: 700; letter-spacing: -.02em; color: var(--text); }
-.off-head .off-verify-existing { justify-self: end; }
+.off-head-actions { justify-self: end; display: flex; align-items: center; gap: 8px; }
+.off-head-actions .set-btn { padding: 6px 12px; font-size: 12px; }
+.off-head-actions .set-btn.active { background: var(--surface-3); border-color: var(--border-strong); }
 #cmp-close, #off-close, #batch-close {
   background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
   border-radius: 8px; padding: 8px 14px; cursor: pointer; font-size: 12.5px; font-weight: 500;
@@ -672,8 +674,41 @@ mark.cur { outline: 2px solid var(--accent); }
   .empty-action { min-height: 94px; }
   .off-head { grid-template-columns: 1fr auto; }
   .off-head-title { grid-column: 1 / -1; grid-row: 1; justify-self: center; }
-  .off-head #off-close, .off-head .off-verify-existing { grid-row: 1; }
+  .off-head #off-close, .off-head .off-head-actions { grid-row: 1; }
+  .off-hist-row { grid-template-columns: minmax(0, 1fr); }
+  .off-hist-actions { justify-self: stretch; }
 }
+
+/* ---------- job history ---------- */
+.off-hist-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+  padding: 10px 12px; margin-bottom: 8px;
+}
+.off-hist-open-btn {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0; text-align: left;
+  background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer;
+}
+.off-hist-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.off-hist-name { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.off-hist-path, .off-hist-meta {
+  font-family: var(--mono); font-size: 11.5px; color: var(--dim);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.off-hist-meta { color: var(--faint); }
+.off-hist-open-btn:hover .off-hist-name { text-decoration: underline; }
+.off-hist-badge {
+  font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  border: 1px solid var(--border); border-radius: 5px; padding: 2px 7px; white-space: nowrap;
+}
+.off-hist-badge.off-hist-safe { color: var(--safe); border-color: var(--safe-border); background: var(--safe-bg); }
+.off-hist-badge.off-hist-ok { color: var(--text); background: var(--surface-2); }
+.off-hist-badge.off-hist-fail { color: var(--danger); border-color: var(--danger-border); background: var(--danger-bg); }
+.off-hist-badge.off-hist-open { color: var(--dim); background: var(--surface-2); }
+.off-hist-actions { display: flex; align-items: center; gap: 6px; }
+.off-hist-actions .set-btn { padding: 6px 11px; font-size: 12px; }
+.off-hist-forget:hover { color: var(--danger); border-color: var(--danger-border); }
+.off-back-history { margin-bottom: 4px; }
 #off-start { margin-top: 20px; width: 100%; padding: 15px; font-size: 15px; }
 #off-start:disabled { opacity: .45; cursor: default; filter: none; }
 .off-start { display: flex; align-items: center; justify-content: center; gap: 9px; }
@@ -781,7 +816,62 @@ mark.cur { outline: 2px solid var(--accent); }
 .off-report-export .off-export-row { justify-content: flex-end; }
 .off-body .card { flex: 0 0 auto; min-height: 0; }
 .off-export-row { display: flex; gap: 8px; flex-wrap: wrap; }
+/* Support bundle sits under the report exports: same job, but a diagnostics
+   artefact rather than a delivery document. */
+.off-support { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+.off-support .off-hint { margin-top: 8px; }
+.off-support-saved { word-break: break-all; }
+/* Source health card. Deliberately not green when everything is fine: green is
+   reserved for the verdict ladder, and readiness never awards a verdict. */
+.off-health {
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+  padding: 12px; margin-bottom: 10px;
+}
+.off-health-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.off-health-head .set-btn { margin-left: auto; padding: 6px 11px; font-size: 12px; }
+.off-health-badge {
+  font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  border: 1px solid var(--border); border-radius: 5px; padding: 2px 7px; white-space: nowrap;
+  color: var(--text); background: var(--surface-2);
+}
+.off-health-badge.off-health-risk { color: var(--danger); border-color: var(--danger-border); background: var(--danger-bg); }
+.off-health-device { font-family: var(--mono); font-size: 11.5px; color: var(--faint); }
+.off-health-row { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; padding: 3px 0; }
+.off-health-row span { color: var(--dim); }
+.off-health-row b { font-family: var(--mono); font-size: 11.5px; color: var(--text); font-weight: 500; text-align: right; word-break: break-all; }
+.off-health-findings { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 5px; }
+.off-health-findings li { font-size: 12.5px; color: var(--dim); }
+.off-health-findings li.off-health-critical { color: var(--danger); }
+.off-health .off-hint { margin-top: 8px; }
+/* Incremental plan card. Neutral throughout: a forecast is not a status, and
+   nothing here is a verdict about the archive. */
+.off-plan {
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+  padding: 12px; margin: 10px 0;
+}
+.off-plan .set-btn { padding: 6px 11px; font-size: 12px; }
+.off-plan-dest { font-family: var(--mono); font-size: 11.5px; color: var(--dim); word-break: break-all; }
+.off-plan-files { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.off-plan-files li {
+  font-family: var(--mono); font-size: 11.5px; color: var(--dim);
+  display: flex; gap: 8px; align-items: baseline; word-break: break-all;
+}
+.off-plan-tag {
+  font-family: inherit; font-size: 10px; font-weight: 700; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--faint); white-space: nowrap; flex: none;
+}
+.off-plan-more { color: var(--faint); }
+.off-plan-foot { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+/* Archive history reuses the plan card. A generation's date, process and tool
+   are context, not a status, so they stay as quiet as the path above them. */
+.off-chain-stamp { font-size: 11.5px; color: var(--faint); margin-left: auto; text-align: right; }
+/* Operator notes. Labels are quiet: what the operator typed is context around
+   the evidence, never a status of its own. */
+.off-notes-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.off-notes-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.off-notes-field > span { font-size: 11.5px; color: var(--dim); }
 @media (max-width: 760px) {
+  .off-notes-grid { grid-template-columns: 1fr; }
   .off-result-tools { grid-template-columns: 1fr; gap: 18px; }
   .off-report-export { min-width: 0; }
   .off-report-export .off-export-row { justify-content: flex-start; }

@@ -224,6 +224,121 @@ pub fn get_job(conn: &Connection, job_id: &str) -> Result<Option<JobRecord>> {
     }))
 }
 
+/// One row of the operator-facing job history. Deliberately shallow: the full
+/// summary and per-file evidence stay behind `get_job`, so listing a long
+/// history never loads every file hash into the UI.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobListEntry {
+    pub id: String,
+    pub name: String,
+    pub status: String,
+    pub source_path: String,
+    pub created_at: String,
+    pub updated_at: String,
+    /// `SAFE_TO_FORMAT` / `ARCHIVE_VERIFIED` / `COPY_COMPLETE` / `FAILED`,
+    /// absent while a job has not produced a summary yet.
+    pub verdict: Option<String>,
+    /// The project the operator typed when the job was started, read back from
+    /// the stored job config. Empty when the job was never labelled — a history
+    /// row never invents a project from the folder that was copied.
+    pub project: String,
+    pub destinations: Vec<String>,
+    pub total_files: u64,
+    pub copied: u64,
+    pub failed: u64,
+    pub bytes_copied: u64,
+}
+
+fn json_field<'a>(
+    value: &'a Option<serde_json::Value>,
+    key: &str,
+) -> Option<&'a serde_json::Value> {
+    value.as_ref()?.get(key)
+}
+
+fn row_to_job_list_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobListEntry> {
+    let config: Option<serde_json::Value> = row
+        .get::<_, Option<String>>(6)?
+        .and_then(|json| serde_json::from_str(&json).ok());
+    let summary: Option<serde_json::Value> = row
+        .get::<_, Option<String>>(7)?
+        .and_then(|json| serde_json::from_str(&json).ok());
+    Ok(JobListEntry {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        status: row.get(2)?,
+        source_path: row.get(3)?,
+        created_at: row.get(4)?,
+        updated_at: row.get(5)?,
+        verdict: json_field(&summary, "verdict")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned),
+        project: json_field(&config, "notes")
+            .and_then(|value| value.get("project"))
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned(),
+        destinations: json_field(&config, "destinations")
+            .and_then(|value| value.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        total_files: json_field(&summary, "totalFiles")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0),
+        copied: json_field(&summary, "copied")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0),
+        failed: json_field(&summary, "failed")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0),
+        bytes_copied: json_field(&summary, "bytesCopied")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0),
+    })
+}
+
+/// List jobs newest first. `limit` of 0 means no limit.
+pub fn list_jobs(conn: &Connection, limit: u32) -> Result<Vec<JobListEntry>> {
+    let mut statement = conn.prepare(
+        "SELECT id, name, status, source_path, created_at, updated_at, config_json, summary_json
+         FROM jobs ORDER BY created_at DESC, rowid DESC
+         LIMIT CASE WHEN ?1 = 0 THEN -1 ELSE ?1 END",
+    )?;
+    let mut rows = statement.query(params![limit])?;
+    let mut entries = Vec::new();
+    while let Some(row) = rows.next()? {
+        entries.push(row_to_job_list_entry(row)?);
+    }
+    Ok(entries)
+}
+
+/// Find the most recent job matching a specific source media fingerprint so a
+/// different card mounted at the same path or drive letter is never confused
+/// with an older card's offload history.
+pub fn find_last_job_by_source_fingerprint(
+    conn: &Connection,
+    source_fingerprint: &str,
+) -> Result<Option<JobListEntry>> {
+    let mut statement = conn.prepare(
+        "SELECT id, name, status, source_path, created_at, updated_at, config_json, summary_json
+         FROM jobs
+         WHERE source_volume_key = ?1
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT 1",
+    )?;
+    let mut rows = statement.query(params![source_fingerprint])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(row_to_job_list_entry(row)?)),
+        None => Ok(None),
+    }
+}
+
 /// Persist the media identity used by a job, or validate it on resume.
 /// This prevents a path with a different card/drive from silently inheriting
 /// an earlier job's evidence.
@@ -284,6 +399,45 @@ pub fn append_job_event(
         params![job_id, event_type, payload_json],
     )?;
     Ok(())
+}
+
+/// One row of the job event log, as it goes into a support bundle.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobEventRecord {
+    pub created_at: String,
+    pub event_type: String,
+    /// Parsed payload when the stored text is valid JSON. A payload written by
+    /// an older build that is no longer parseable is kept as a string instead of
+    /// dropping the event from the diagnostics trail.
+    pub payload: serde_json::Value,
+}
+
+/// Read the job event log oldest first. `limit` of 0 means no limit; a positive
+/// limit keeps the **newest** events, because a bundle for a long job is most
+/// useful around the failure at its end.
+pub fn get_job_events(conn: &Connection, job_id: &str, limit: u32) -> Result<Vec<JobEventRecord>> {
+    let mut statement = conn.prepare(
+        "SELECT created_at, event_type, payload_json FROM job_events
+         WHERE job_id = ?1 ORDER BY id DESC
+         LIMIT CASE WHEN ?2 = 0 THEN -1 ELSE ?2 END",
+    )?;
+    let mut rows = statement.query(params![job_id, limit])?;
+    let mut events = Vec::new();
+    while let Some(row) = rows.next()? {
+        let payload_json: String = row.get(2)?;
+        let payload = match serde_json::from_str(&payload_json) {
+            Ok(value) => value,
+            Err(_) => serde_json::Value::String(payload_json),
+        };
+        events.push(JobEventRecord {
+            created_at: row.get(0)?,
+            event_type: row.get(1)?,
+            payload,
+        });
+    }
+    events.reverse();
+    Ok(events)
 }
 
 pub fn append_hash_observation(
@@ -479,20 +633,86 @@ pub fn append_retry_success(conn: &Connection, task_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Update job-level status directly
+/// Verify that this SQLite connection is backed by a real, persistent local
+/// database file on disk (not `:memory:`, temporary unnamed DB, or memory-only
+/// journal). `SAFE_TO_FORMAT` requires durable evidence persistence.
+pub fn is_persistent_file_db(conn: &Connection) -> bool {
+    let main_file: Option<String> = conn
+        .prepare("PRAGMA database_list")
+        .and_then(|mut stmt| {
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let name: String = row.get(1)?;
+                if name == "main" {
+                    let file: String = row.get(2)?;
+                    return Ok(Some(file));
+                }
+            }
+            Ok(None)
+        })
+        .ok()
+        .flatten();
+    let Some(file) = main_file else {
+        return false;
+    };
+    if file.is_empty() || file == ":memory:" || !Path::new(&file).is_file() {
+        return false;
+    }
+    let journal_mode: Option<String> = conn
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .ok();
+    matches!(
+        journal_mode.as_deref().map(|s| s.to_ascii_lowercase()).as_deref(),
+        Some(mode) if mode != "memory" && mode != "off"
+    )
+}
+
+/// Update job-level status directly. Fails if the job row does not exist.
 pub fn update_job_status(conn: &Connection, job_id: &str, status: &str) -> Result<()> {
-    conn.execute(
+    let changed = conn.execute(
         "UPDATE jobs SET status = ?1, updated_at = datetime('now') WHERE id = ?2",
         params![status, job_id],
     )?;
+    if changed != 1 {
+        anyhow::bail!("Checkpoint job record not found while updating status: {job_id}");
+    }
     Ok(())
 }
 
 pub fn save_job_summary(conn: &Connection, job_id: &str, summary_json: &str) -> Result<()> {
-    conn.execute(
+    let changed = conn.execute(
         "UPDATE jobs SET summary_json = ?1, updated_at = datetime('now') WHERE id = ?2",
         params![summary_json, job_id],
     )?;
+    if changed != 1 {
+        anyhow::bail!("Checkpoint job record not found while saving summary: {job_id}");
+    }
+    Ok(())
+}
+
+/// Atomically persist the final job status, canonical evidence snapshot, and
+/// `jobEvidence` audit event in a single SQLite transaction.
+pub fn finalize_job_evidence_atomic(
+    conn: &Connection,
+    job_id: &str,
+    status: &str,
+    summary_json: &str,
+) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    let changed = tx.execute(
+        "UPDATE jobs SET status = ?1, summary_json = ?2, updated_at = datetime('now') WHERE id = ?3",
+        params![status, summary_json, job_id],
+    )?;
+    if changed != 1 {
+        anyhow::bail!(
+            "Expected exactly 1 job row during atomic evidence finalization for {job_id}, updated {changed}"
+        );
+    }
+    tx.execute(
+        "INSERT INTO job_events (job_id, event_type, payload_json) VALUES (?1, 'jobEvidence', ?2)",
+        params![job_id, summary_json],
+    )?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -629,12 +849,14 @@ pub fn recover_job(conn: &Connection, job_id: &str) -> Result<Vec<CheckpointReco
     let interrupted = get_interrupted_tasks(conn, job_id)?;
 
     for task in &interrupted {
-        // 2. Clean up .tmp files
+        // 2. Clean up only ProofCat-owned .tmp files belonging to this task's destination
         let dest = Path::new(&task.dest_path);
-        let tmp_path = atomic_writer::AtomicWriter::temp_path_for(dest);
-        if tmp_path.exists() {
-            std::fs::remove_file(&tmp_path).ok();
-            log::info!("Cleaned up orphaned tmp file: {:?}", tmp_path);
+        let removed = atomic_writer::AtomicWriter::cleanup_owned_temp_files(dest);
+        if removed > 0 {
+            log::info!(
+                "Cleaned up {removed} orphaned ProofCat tmp file(s) for {:?}",
+                dest
+            );
         }
 
         // 3. Reset interrupted copy/failure tasks to pending. A task interrupted
@@ -741,24 +963,28 @@ pub fn get_job_progress(conn: &Connection, job_id: &str) -> Result<JobProgress> 
 
 /// Delete a single job and all its tasks by job ID
 pub fn delete_job_by_id(conn: &Connection, job_id: &str) -> Result<()> {
-    conn.execute(
+    // This is one logical deletion. Without a transaction, a late failure
+    // leaves a resumable job after its tasks/evidence were already removed.
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
         "DELETE FROM hash_observations WHERE job_id = ?1",
         params![job_id],
     )?;
-    conn.execute(
+    tx.execute(
         "DELETE FROM repair_attempts WHERE job_id = ?1",
         params![job_id],
     )?;
-    conn.execute(
+    tx.execute(
         "DELETE FROM replica_states WHERE job_id = ?1",
         params![job_id],
     )?;
-    conn.execute("DELETE FROM job_events WHERE job_id = ?1", params![job_id])?;
-    conn.execute("DELETE FROM copy_tasks WHERE job_id = ?1", params![job_id])?;
-    let deleted = conn.execute("DELETE FROM jobs WHERE id = ?1", params![job_id])?;
+    tx.execute("DELETE FROM job_events WHERE job_id = ?1", params![job_id])?;
+    tx.execute("DELETE FROM copy_tasks WHERE job_id = ?1", params![job_id])?;
+    let deleted = tx.execute("DELETE FROM jobs WHERE id = ?1", params![job_id])?;
     if deleted == 0 {
         anyhow::bail!("Job not found: {}", job_id);
     }
+    tx.commit()?;
     Ok(())
 }
 
@@ -1030,6 +1256,41 @@ mod tests {
         assert!(delete_job_by_id(&conn, "job-1").is_err());
     }
 
+    #[test]
+    fn delete_job_rolls_back_when_the_parent_delete_fails() {
+        let conn = setup_test_db();
+        create_job(&conn, "job-1", "Day 1", "/src", None).unwrap();
+        insert_task(&conn, "task-1", "job-1", "/src/a", "/dst/a", 1).unwrap();
+        append_job_event(&conn, "job-1", "start", "{}").unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER reject_job_delete BEFORE DELETE ON jobs
+             BEGIN SELECT RAISE(ABORT, 'simulated parent delete failure'); END;",
+        )
+        .unwrap();
+
+        assert!(delete_job_by_id(&conn, "job-1").is_err());
+        let jobs: i64 = conn
+            .query_row("SELECT COUNT(*) FROM jobs WHERE id = 'job-1'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let tasks: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM copy_tasks WHERE job_id = 'job-1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let events: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM job_events WHERE job_id = 'job-1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!((jobs, tasks, events), (1, 1, 1));
+    }
+
     #[tokio::test]
     async fn test_recover_interrupted_tasks() {
         let conn = setup_test_db();
@@ -1057,5 +1318,127 @@ mod tests {
         let progress = get_job_progress(&conn, "job-1").unwrap();
         assert_eq!(progress.completed, 1);
         assert_eq!(progress.pending, 2);
+    }
+
+    #[test]
+    fn list_jobs_summarizes_history_newest_first() {
+        let conn = setup_test_db();
+        create_job(
+            &conn,
+            "job-1",
+            "CARD_A",
+            "/src/a",
+            Some(r#"{"destinations":["/dst/one","/dst/two"]}"#),
+        )
+        .unwrap();
+        save_job_summary(
+            &conn,
+            "job-1",
+            r#"{"verdict":"SAFE_TO_FORMAT","totalFiles":3,"copied":3,"failed":0,"bytesCopied":4096}"#,
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE jobs SET created_at = datetime('now', '-1 day') WHERE id = 'job-1'",
+            [],
+        )
+        .unwrap();
+        // No config and no summary: the row must still be listable.
+        create_job(&conn, "job-2", "CARD_B", "/src/b", None).unwrap();
+
+        let jobs = list_jobs(&conn, 0).unwrap();
+        assert_eq!(
+            jobs.iter().map(|job| job.id.as_str()).collect::<Vec<_>>(),
+            ["job-2", "job-1"]
+        );
+
+        let newest = &jobs[0];
+        assert_eq!(newest.verdict, None);
+        assert!(newest.destinations.is_empty());
+        assert_eq!(newest.bytes_copied, 0);
+
+        let finished = &jobs[1];
+        assert_eq!(finished.name, "CARD_A");
+        assert_eq!(finished.source_path, "/src/a");
+        assert_eq!(finished.verdict.as_deref(), Some("SAFE_TO_FORMAT"));
+        assert_eq!(finished.destinations, ["/dst/one", "/dst/two"]);
+        assert_eq!(finished.total_files, 3);
+        assert_eq!(finished.copied, 3);
+        assert_eq!(finished.bytes_copied, 4096);
+
+        assert_eq!(list_jobs(&conn, 1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn list_jobs_survives_unreadable_evidence_json() {
+        let conn = setup_test_db();
+        create_job(&conn, "job-1", "CARD_A", "/src/a", Some("{ not json")).unwrap();
+        save_job_summary(&conn, "job-1", "{ not json").unwrap();
+
+        let jobs = list_jobs(&conn, 0).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].verdict, None);
+        assert!(jobs[0].destinations.is_empty());
+    }
+
+    #[test]
+    fn job_events_keep_the_newest_and_survive_bad_payloads() {
+        let conn = setup_test_db();
+        create_job(&conn, "job-1", "CARD_A", "/src/a", None).unwrap();
+        create_job(&conn, "job-2", "CARD_B", "/src/b", None).unwrap();
+        append_job_event(&conn, "job-1", "start", r#"{"files":2}"#).unwrap();
+        append_job_event(&conn, "job-1", "legacy", "not json").unwrap();
+        append_job_event(&conn, "job-1", "verdict", r#"{"verdict":"FAILED"}"#).unwrap();
+        append_job_event(&conn, "job-2", "start", "{}").unwrap();
+
+        let events = get_job_events(&conn, "job-1", 0).unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| event.event_type.as_str())
+                .collect::<Vec<_>>(),
+            ["start", "legacy", "verdict"]
+        );
+        assert_eq!(events[0].payload["files"], 2);
+        // An unparseable payload is preserved as text, not dropped.
+        assert_eq!(events[1].payload, serde_json::json!("not json"));
+
+        // A limit trims the oldest events but keeps chronological order.
+        let trimmed = get_job_events(&conn, "job-1", 2).unwrap();
+        assert_eq!(
+            trimmed
+                .iter()
+                .map(|event| event.event_type.as_str())
+                .collect::<Vec<_>>(),
+            ["legacy", "verdict"]
+        );
+    }
+
+    #[test]
+    fn memory_db_is_not_persistent_and_atomic_finalize_requires_existing_job() {
+        let mem = Connection::open_in_memory().unwrap();
+        init_schema(&mem).unwrap();
+        assert!(!is_persistent_file_db(&mem));
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("persistent.sqlite");
+        let file_conn = open_db(&db_path).unwrap();
+        assert!(is_persistent_file_db(&file_conn));
+
+        // Missing job row must fail closed instead of silently succeeding
+        assert!(
+            finalize_job_evidence_atomic(&file_conn, "missing-job", "completed", "{}").is_err()
+        );
+        create_job(&file_conn, "job-ok", "CARD", "/src", None).unwrap();
+        finalize_job_evidence_atomic(
+            &file_conn,
+            "job-ok",
+            "completed",
+            r#"{"verdict":"SAFE_TO_FORMAT"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            get_job_summary(&file_conn, "job-ok").unwrap().as_deref(),
+            Some(r#"{"verdict":"SAFE_TO_FORMAT"}"#)
+        );
     }
 }

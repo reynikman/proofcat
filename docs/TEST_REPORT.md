@@ -1,10 +1,12 @@
-# Offload engine — hardware test report
+# Offload engine — hardware test report (v0.3.0 historical baseline)
 
-Real-hardware verification of the ArchiveMax offload engine, beyond the in-repo
-unit/fault suite. Every result below was produced on live external drives and
-**independently checked** — where it matters, source and destination were hashed
-by hand (not by the app) and compared, so a passing verdict is corroborated, not
-trusted.
+Real-hardware verification of the ArchiveMax offload engine conducted for the
+`v0.3.0` release, beyond the in-repo unit/fault suite. For `v0.4.0` release
+provenance and updated hardware test boundaries, see
+[`release-evidence-v0.4.0.md`](release-evidence-v0.4.0.md). Every result below
+was produced on live external drives and **independently checked** — where it
+matters, source and destination were hashed by hand (not by the app) and
+compared, so a passing verdict is corroborated, not trusted.
 
 - **Date:** 2026-07-13
 - **App:** ProofCat `0.3.0` CLI (`proofcat-cli`), commit on `feat/archive-max-offload`
@@ -55,7 +57,7 @@ unfinished feature.
 |---|---|
 | APFS | ✅ (test 2) |
 | exFAT | ✅ (test 2; camera-card default) |
-| FAT32 | ✅ (earlier field run, `docs/FIELD_FINDINGS.md`) |
+| FAT32 | ✅ (earlier field run) |
 | HFS+ | ✅ (earlier field run) |
 | NTFS | ✅ real Windows destination (see Windows physical qualification below) |
 
@@ -82,9 +84,8 @@ reader (exFAT, disconnect test).
 | W6 | Process kill + resume on physical G: → I: | Killed in `sourcePreRead`, `copyingData`, `destinationVerify` and `mhl`; each resume reached `ARCHIVE_VERIFIED`, `verify --all` clean, no `*.tmp-*` left. ✅ |
 
 Windows-specific code paths (physical device number, Volume GUID, write-through)
-run only on this platform and are exercised by W1–W6. The public release record
-is [`release-evidence-v0.3.0.md`](release-evidence-v0.3.0.md); qualification
-scripts and the complete scenario descriptions remain in this source tree.
+run only on this platform and are exercised by W1–W6. Full logs and canonical
+evidence JSON are retained in the owner's local release archive outside Git.
 
 ## 24-hour physical-media soak
 

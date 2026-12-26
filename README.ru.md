@@ -67,7 +67,7 @@
 |---|---|
 | Что именно означает `SAFE TO FORMAT`? | [Safety contract](docs/offload-guarantees.md) |
 | Как устроены копирование и проверка? | [Technical documentation](docs/TECHNICAL.md) |
-| Что показали тесты на настоящем железе? | [Hardware test report](docs/TEST_REPORT.md) |
+| Что показали тесты на настоящем железе? | [v0.4.0 release record](docs/release-evidence-v0.4.0.md) · [v0.3.0 hardware report](docs/TEST_REPORT.md) |
 | Какие есть границы и риски? | [Threat model](docs/threat-model.md) |
 | Сравнение с известными инструментами | [Honest comparison](docs/COMPARISON.md) |
 | Как собрать проект или внести вклад? | [Contributing](CONTRIBUTING.md) |

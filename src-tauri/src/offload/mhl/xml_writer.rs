@@ -45,7 +45,22 @@ fn algorithm_to_xml_name(algo: &HashAlgorithm) -> &'static str {
         HashAlgorithm::XXH128 => "xxh128",
         HashAlgorithm::BLAKE3 => "blake3",
         HashAlgorithm::SHA256 => "sha256",
+        HashAlgorithm::SHA1 => "sha1",
+        HashAlgorithm::C4 => "c4",
         HashAlgorithm::MD5 => "md5",
+    }
+}
+
+fn asc_mhl_hash_order(algorithm: HashAlgorithm) -> u8 {
+    match algorithm {
+        HashAlgorithm::C4 => 0,
+        HashAlgorithm::MD5 => 1,
+        HashAlgorithm::SHA1 => 2,
+        HashAlgorithm::XXH128 => 3,
+        HashAlgorithm::XXH3 => 4,
+        HashAlgorithm::XXH64 => 5,
+        HashAlgorithm::BLAKE3 => 6,
+        HashAlgorithm::SHA256 => 7,
     }
 }
 
@@ -60,6 +75,13 @@ pub async fn write_manifest(path: &Path, generation: &MhlGeneration) -> Result<(
 
 /// Generate manifest XML bytes in memory.
 fn generate_manifest_xml(generation: &MhlGeneration) -> Result<Vec<u8>> {
+    if generation.creator_info.hostname.is_none() {
+        anyhow::bail!("ASC MHL v2 creatorinfo requires a hostname");
+    }
+    if generation.root_content_hash.is_some() != generation.root_structure_hash.is_some() {
+        anyhow::bail!("ASC MHL v2 requires root content and structure hashes together");
+    }
+
     let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), b' ', 2);
 
     // XML declaration
@@ -77,8 +99,20 @@ fn generate_manifest_xml(generation: &MhlGeneration) -> Result<Vec<u8>> {
     // <processinfo>
     write_process_info(&mut writer, generation)?;
 
-    // <hashes>
-    write_hashes(&mut writer, generation)?;
+    // <hashes> is optional, but when present its XSD choice requires at least
+    // one serializable file or directory hash.
+    if generation.hash_entries.iter().any(|entry| {
+        entry
+            .hashes
+            .iter()
+            .any(|hash| hash.algorithm.is_asc_mhl_compatible())
+    }) || generation
+        .directory_hashes
+        .iter()
+        .any(|entry| entry.hash_algorithm.is_asc_mhl_compatible())
+    {
+        write_hashes(&mut writer, generation)?;
+    }
 
     // </hashlist>
     writer.write_event(Event::End(BytesEnd::new("hashlist")))?;
@@ -115,33 +149,57 @@ fn write_creator_info(
     writer.write_event(Event::Text(BytesText::new(&info.tool_name)))?;
     writer.write_event(Event::End(BytesEnd::new("tool")))?;
 
-    // <location>
+    // XSD sequence: author* precedes location and comment. Author is simple
+    // content with contact details as attributes, not nested child elements.
+    for author in &info.authors {
+        let mut author_element = BytesStart::new("author");
+        if let Some(ref email) = author.email {
+            author_element.push_attribute(("email", email.as_str()));
+        }
+        if let Some(ref phone) = author.phone {
+            author_element.push_attribute(("phone", phone.as_str()));
+        }
+        if let Some(ref role) = author.role {
+            author_element.push_attribute(("role", role.as_str()));
+        }
+        writer.write_event(Event::Start(author_element))?;
+        writer.write_event(Event::Text(BytesText::new(&author.name)))?;
+        writer.write_event(Event::End(BytesEnd::new("author")))?;
+    }
+
     if let Some(ref location) = info.location {
         write_text_element(writer, "location", location)?;
     }
 
-    // <comment>
     if let Some(ref comment) = info.comment {
         write_text_element(writer, "comment", comment)?;
     }
 
-    // <author> entries
-    for author in &info.authors {
-        writer.write_event(Event::Start(BytesStart::new("author")))?;
-        write_text_element(writer, "name", &author.name)?;
-        if let Some(ref email) = author.email {
-            write_text_element(writer, "email", email)?;
-        }
-        if let Some(ref phone) = author.phone {
-            write_text_element(writer, "phone", phone)?;
-        }
-        if let Some(ref role) = author.role {
-            write_text_element(writer, "role", role)?;
-        }
-        writer.write_event(Event::End(BytesEnd::new("author")))?;
-    }
-
     writer.write_event(Event::End(BytesEnd::new("creatorinfo")))?;
+    Ok(())
+}
+
+/// Validate that a digest string matches the declared hash algorithm format.
+fn validate_digest_for_algorithm(algo: &HashAlgorithm, digest: &str) -> Result<()> {
+    let valid = match algo {
+        HashAlgorithm::XXH64 | HashAlgorithm::XXH3 => {
+            digest.len() == 16 && digest.bytes().all(|b| b.is_ascii_hexdigit())
+        }
+        HashAlgorithm::MD5 | HashAlgorithm::XXH128 => {
+            digest.len() == 32 && digest.bytes().all(|b| b.is_ascii_hexdigit())
+        }
+        HashAlgorithm::SHA1 => digest.len() == 40 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
+        HashAlgorithm::SHA256 | HashAlgorithm::BLAKE3 => {
+            digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
+        }
+        HashAlgorithm::C4 => digest.starts_with("c4") && digest.len() == 90,
+    };
+    if !valid {
+        anyhow::bail!(
+            "Digest length/format does not match declared ASC MHL algorithm {}",
+            algorithm_to_xml_name(algo)
+        );
+    }
     Ok(())
 }
 
@@ -156,7 +214,9 @@ fn write_process_info(
     write_text_element(writer, "process", &generation.process_type.to_string())?;
 
     // <roothash>
-    if generation.root_content_hash.is_some() || generation.root_structure_hash.is_some() {
+    if generation.hash_algorithm.is_asc_mhl_compatible()
+        && (generation.root_content_hash.is_some() || generation.root_structure_hash.is_some())
+    {
         let hash_algo_name = algorithm_to_xml_name(&generation.hash_algorithm);
         let hashdate = generation.creation_date.to_rfc3339();
 
@@ -164,6 +224,7 @@ fn write_process_info(
 
         // <content>
         if let Some(ref content_hash) = generation.root_content_hash {
+            validate_digest_for_algorithm(&generation.hash_algorithm, content_hash)?;
             writer.write_event(Event::Start(BytesStart::new("content")))?;
             write_hash_element(writer, hash_algo_name, content_hash, None, Some(&hashdate))?;
             writer.write_event(Event::End(BytesEnd::new("content")))?;
@@ -171,6 +232,7 @@ fn write_process_info(
 
         // <structure>
         if let Some(ref structure_hash) = generation.root_structure_hash {
+            validate_digest_for_algorithm(&generation.hash_algorithm, structure_hash)?;
             writer.write_event(Event::Start(BytesStart::new("structure")))?;
             write_hash_element(
                 writer,
@@ -204,11 +266,21 @@ fn write_hashes(writer: &mut Writer<Cursor<Vec<u8>>>, generation: &MhlGeneration
 
     // File hash entries
     for entry in &generation.hash_entries {
+        if !entry
+            .hashes
+            .iter()
+            .any(|hash| hash.algorithm.is_asc_mhl_compatible())
+        {
+            continue;
+        }
         write_hash_entry(writer, entry)?;
     }
 
     // Directory hash entries
     for dir_entry in &generation.directory_hashes {
+        if !dir_entry.hash_algorithm.is_asc_mhl_compatible() {
+            continue;
+        }
         let hash_algo_name = algorithm_to_xml_name(&dir_entry.hash_algorithm);
         let hashdate = dir_entry.hash_date.to_rfc3339();
 
@@ -268,8 +340,14 @@ fn write_hash_entry(writer: &mut Writer<Cursor<Vec<u8>>>, entry: &MhlHashEntry) 
     writer.write_event(Event::Text(BytesText::new(&entry.path)))?;
     writer.write_event(Event::End(BytesEnd::new("path")))?;
 
-    // Hash algorithm elements (one per algorithm)
-    for hash in &entry.hashes {
+    // ASC MHL v2 uses an XSD sequence, so caller order is not semantically free.
+    let mut hashes: Vec<_> = entry
+        .hashes
+        .iter()
+        .filter(|hash| hash.algorithm.is_asc_mhl_compatible())
+        .collect();
+    hashes.sort_by_key(|hash| asc_mhl_hash_order(hash.algorithm));
+    for hash in hashes {
         let algo_name = algorithm_to_xml_name(&hash.algorithm);
         write_hash_element(
             writer,
@@ -332,6 +410,10 @@ async fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// Generate chain XML bytes in memory
 fn generate_chain_xml(chain: &[MhlChainEntry]) -> Result<Vec<u8>> {
+    if chain.is_empty() {
+        anyhow::bail!("ASC MHL directory v2 requires at least one hashlist");
+    }
+
     let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), b' ', 2);
 
     // XML declaration
@@ -367,6 +449,16 @@ fn generate_chain_xml(chain: &[MhlChainEntry]) -> Result<Vec<u8>> {
 
 /// Parse an existing ascmhl_chain.xml file and return chain entries
 pub async fn parse_chain_file(path: &Path) -> Result<Vec<MhlChainEntry>> {
+    let meta = tokio::fs::metadata(path)
+        .await
+        .with_context(|| format!("Failed to stat chain file: {:?}", path))?;
+    if meta.len() > super::verifier::MAX_CHAIN_FILE_BYTES as u64 {
+        anyhow::bail!(
+            "ASC MHL chain file exceeds maximum supported size ({} bytes): {:?}",
+            super::verifier::MAX_CHAIN_FILE_BYTES,
+            path
+        );
+    }
     let content = tokio::fs::read(path)
         .await
         .with_context(|| format!("Failed to read chain file: {:?}", path))?;
@@ -376,94 +468,7 @@ pub async fn parse_chain_file(path: &Path) -> Result<Vec<MhlChainEntry>> {
 
 /// Parse chain XML bytes into chain entries
 fn parse_chain_xml(xml_bytes: &[u8]) -> Result<Vec<MhlChainEntry>> {
-    use quick_xml::Reader;
-
-    let mut reader = Reader::from_reader(xml_bytes);
-    reader.config_mut().trim_text(true);
-
-    let mut entries: Vec<MhlChainEntry> = Vec::new();
-    let mut current_entry: Option<MhlChainEntry> = None;
-    let mut current_element = String::new();
-    let mut buf = Vec::new();
-
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) => {
-                let local_name = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
-                match local_name.as_str() {
-                    "hashlist" => {
-                        let mut seq_nr: u32 = 0;
-                        for attr in e.attributes().flatten() {
-                            if attr.key.as_ref() == b"sequencenr" {
-                                seq_nr = String::from_utf8_lossy(&attr.value).parse().unwrap_or(0);
-                            }
-                        }
-                        current_entry = Some(MhlChainEntry {
-                            sequence_nr: seq_nr,
-                            path: String::new(),
-                            reference_hash: String::new(),
-                        });
-                    }
-                    "path" | "sha256" | "c4" => {
-                        current_element = local_name;
-                    }
-                    _ => {}
-                }
-            }
-            Ok(Event::Text(ref e)) => {
-                let decoded = e.decode().unwrap_or_default();
-                let text = quick_xml::escape::unescape(&decoded)
-                    .map(|value| value.into_owned())
-                    .unwrap_or_else(|_| decoded.into_owned());
-                if let Some(ref mut entry) = current_entry {
-                    match current_element.as_str() {
-                        "path" => entry.path.push_str(&text),
-                        "sha256" | "c4" => entry.reference_hash.push_str(&text),
-                        _ => {}
-                    }
-                }
-            }
-            Ok(Event::GeneralRef(ref e)) => {
-                let encoded = format!("&{};", String::from_utf8_lossy(e.as_ref()));
-                let text = quick_xml::escape::unescape(&encoded)
-                    .map(|value| value.into_owned())
-                    .unwrap_or(encoded);
-                if let Some(ref mut entry) = current_entry {
-                    match current_element.as_str() {
-                        "path" => entry.path.push_str(&text),
-                        "sha256" | "c4" => entry.reference_hash.push_str(&text),
-                        _ => {}
-                    }
-                }
-            }
-            Ok(Event::End(ref e)) => {
-                let local_name = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
-                if local_name == "hashlist" {
-                    if let Some(entry) = current_entry.take() {
-                        if entry.reference_hash.is_empty() {
-                            anyhow::bail!(
-                                "Unsupported or missing ASC MHL chain reference hash algorithm"
-                            );
-                        }
-                        entries.push(entry);
-                    }
-                }
-                current_element.clear();
-            }
-            Ok(Event::Eof) => break,
-            Err(e) => {
-                anyhow::bail!(
-                    "Error parsing chain XML at position {}: {:?}",
-                    reader.buffer_position(),
-                    e
-                );
-            }
-            _ => {}
-        }
-        buf.clear();
-    }
-
-    Ok(entries)
+    super::verifier::parse_chain_for_append(xml_bytes)
 }
 
 #[cfg(test)]
@@ -498,8 +503,8 @@ mod tests {
                 }],
             },
             process_type: MhlProcessType::Transfer,
-            root_content_hash: Some("abc123def456".to_string()),
-            root_structure_hash: Some("789xyz000111".to_string()),
+            root_content_hash: Some("0ea03b369a463d9d".to_string()),
+            root_structure_hash: Some("7680e5f98f4a80fd".to_string()),
             ignore_patterns: vec![
                 ".DS_Store".to_string(),
                 "ascmhl".to_string(),
@@ -564,10 +569,9 @@ mod tests {
         assert!(xml_str.contains("<comment>Card A offload</comment>"));
 
         // Verify author
-        assert!(xml_str.contains("<author>"));
-        assert!(xml_str.contains("<name>John Smith</name>"));
-        assert!(xml_str.contains("<email>john@example.com</email>"));
-        assert!(xml_str.contains("<role>DIT</role>"));
+        assert!(
+            xml_str.contains("<author email=\"john@example.com\" role=\"DIT\">John Smith</author>")
+        );
 
         // Verify processinfo
         assert!(xml_str.contains("<processinfo>"));
@@ -589,7 +593,98 @@ mod tests {
         // Verify multi-algorithm entry
         assert!(xml_str.contains("Clips/A002C007.mov"));
         assert!(xml_str.contains("<xxh64"));
-        assert!(xml_str.contains("<sha256"));
+        assert!(!xml_str.contains("<sha256"));
+    }
+
+    #[test]
+    fn creator_info_uses_the_asc_mhl_v2_xsd_shape_and_order() {
+        let mut generation = sample_generation();
+        generation.creator_info.location = Some("Stage 1".to_string());
+        generation.creator_info.comment = Some("Camera original".to_string());
+
+        let xml = String::from_utf8(generate_manifest_xml(&generation).unwrap()).unwrap();
+        let author = xml.find("<author email=\"").unwrap();
+        let location = xml.find("<location>").unwrap();
+        let comment = xml.find("<comment>").unwrap();
+
+        assert!(author < location && location < comment);
+        assert!(xml.contains("role=\"DIT\""));
+        assert!(xml.contains(">John Smith</author>"));
+        assert!(!xml.contains("<author><name>"));
+    }
+
+    #[test]
+    fn manifest_without_the_xsd_required_hostname_is_rejected() {
+        let mut generation = sample_generation();
+        generation.creator_info.hostname = None;
+
+        let error = generate_manifest_xml(&generation).unwrap_err();
+        assert!(error.to_string().contains("hostname"));
+    }
+
+    #[test]
+    fn incomplete_root_hash_pair_is_rejected() {
+        let mut generation = sample_generation();
+        generation.root_structure_hash = None;
+
+        let error = generate_manifest_xml(&generation).unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("root content and structure hashes"));
+    }
+
+    #[test]
+    fn an_empty_generation_omits_the_optional_hashes_container() {
+        let mut generation = sample_generation();
+        generation.root_content_hash = None;
+        generation.root_structure_hash = None;
+        generation.hash_entries.clear();
+        generation.directory_hashes.clear();
+
+        let xml = String::from_utf8(generate_manifest_xml(&generation).unwrap()).unwrap();
+        assert!(!xml.contains("<hashes>"));
+    }
+
+    #[test]
+    fn file_hashes_are_written_in_asc_mhl_v2_xsd_order() {
+        let mut generation = sample_generation();
+        let now = generation.creation_date;
+        generation.hash_entries = vec![MhlHashEntry {
+            path: "clip.mov".to_string(),
+            file_size: 42,
+            last_modified: now,
+            hashes: [
+                HashAlgorithm::BLAKE3,
+                HashAlgorithm::SHA256,
+                HashAlgorithm::XXH64,
+                HashAlgorithm::XXH3,
+                HashAlgorithm::XXH128,
+                HashAlgorithm::SHA1,
+                HashAlgorithm::MD5,
+                HashAlgorithm::C4,
+            ]
+            .into_iter()
+            .map(|algorithm| MhlFileHash {
+                algorithm,
+                hex_digest: algorithm.to_string(),
+                action: MhlHashAction::Original,
+                hash_date: now,
+            })
+            .collect(),
+        }];
+
+        let xml = String::from_utf8(generate_manifest_xml(&generation).unwrap()).unwrap();
+        let file_entry_start = xml.find("<path size=\"42\"").unwrap();
+        let file_entry_end = file_entry_start + xml[file_entry_start..].find("</hash>").unwrap();
+        let file_entry = &xml[file_entry_start..file_entry_end];
+        let positions: Vec<usize> = ["<c4 ", "<md5 ", "<sha1 ", "<xxh128 ", "<xxh3 ", "<xxh64 "]
+            .into_iter()
+            .map(|element| file_entry.find(element).unwrap())
+            .collect();
+
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(!file_entry.contains("<blake3"));
+        assert!(!file_entry.contains("<sha256"));
     }
 
     #[test]
@@ -652,11 +747,29 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_empty_chain() {
-        let chain: Vec<MhlChainEntry> = Vec::new();
-        let xml_bytes = generate_chain_xml(&chain).unwrap();
-        let parsed = parse_chain_xml(&xml_bytes).unwrap();
-        assert!(parsed.is_empty());
+    fn append_loader_rejects_invalid_duplicate_and_foreign_chain_evidence() {
+        for xml in [
+            r#"<ascmhldirectory xmlns="urn:ASC:MHL:DIRECTORY:v2.0"><hashlist sequencenr="bad"><path>1.mhl</path><c4>c4abc</c4></hashlist></ascmhldirectory>"#,
+            r#"<ascmhldirectory xmlns="urn:ASC:MHL:DIRECTORY:v2.0"><hashlist sequencenr="1"><path>1.mhl</path><c4>c4abc</c4></hashlist><hashlist sequencenr="1"><path>2.mhl</path><c4>c4def</c4></hashlist></ascmhldirectory>"#,
+            r#"<ascmhldirectory xmlns="urn:not-asc-mhl"><hashlist sequencenr="1"><path>1.mhl</path><c4>c4abc</c4></hashlist></ascmhldirectory>"#,
+        ] {
+            assert!(parse_chain_xml(xml.as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn append_loader_does_not_relabel_legacy_sha256_as_c4() {
+        let xml = br#"<ascmhldirectory xmlns="urn:ASC:MHL:DIRECTORY:v2.0">
+            <hashlist sequencenr="1"><path>1.mhl</path><sha256>deadbeef</sha256></hashlist>
+        </ascmhldirectory>"#;
+        let error = parse_chain_xml(xml).unwrap_err();
+        assert!(error.to_string().contains("legacy SHA-256"));
+    }
+
+    #[test]
+    fn empty_chain_is_rejected_instead_of_writing_invalid_directory_xml() {
+        let error = generate_chain_xml(&[]).unwrap_err();
+        assert!(error.to_string().contains("at least one hashlist"));
     }
 
     #[test]

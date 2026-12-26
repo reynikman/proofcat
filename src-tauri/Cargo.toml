@@ -1,12 +1,16 @@
 [package]
 name = "proofcat"
-version = "0.3.0"
+version = "0.4.0"
 description = "A Tauri App"
 authors = ["Nikolay"]
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/reynikman/proofcat"
 default-run = "proofcat"
+# Это приложение, а не библиотека для crates.io: публикация не предполагается.
+# Заодно позволяет cargo-deny отличить внутреннюю path-зависимость от незакреплённой
+# зависимости из реестра (см. allow-wildcard-paths в deny.toml).
+publish = false
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -32,6 +36,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 roxmltree = "0.20"
 sha2 = "0.10"
+sha1 = "0.10"
 # --- offload engine (ported from DIT-Pro, MIT — см. NOTICE) ---
 anyhow = "1"
 tokio = { version = "1", features = ["full"] }

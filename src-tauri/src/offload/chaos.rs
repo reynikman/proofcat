@@ -59,6 +59,7 @@ fn req(src: &Path, dests: &[PathBuf], db: Option<PathBuf>, mhl: bool) -> Offload
         job_id: None,
         small_file_concurrency: 1,
         report_contacts: Vec::new(),
+        notes: crate::offload::orchestrator::JobNotes::default(),
         auto_eject: false,
     }
 }

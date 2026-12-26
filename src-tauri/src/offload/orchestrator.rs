@@ -23,10 +23,12 @@ use crate::offload::copy_engine::{
 use crate::offload::hash_engine::{
     hash_file_with_control, HashAlgorithm, HashControl, HashEngineConfig, HashResult,
 };
+use crate::offload::incremental;
 use crate::offload::io_scheduler::{
     DevicePermit, DeviceQueue, DeviceSchedulerConfig, IoScheduler, SchedulerPolicy,
 };
 use crate::offload::mhl;
+use crate::offload::timestamps;
 use crate::offload::volume::{identify_volume, VolumeIdentity};
 
 /// Что оффлоадим и куда.
@@ -65,6 +67,10 @@ pub struct OffloadRequest {
     /// DIT/operator contacts included in immutable job evidence and exports.
     #[serde(default)]
     pub report_contacts: Vec<DitContact>,
+    /// Operator/project notes attached to this job. They are carried into the
+    /// evidence snapshot and every export, and are read by nothing else.
+    #[serde(default)]
+    pub notes: JobNotes,
     /// Intentionally opt-in. v0.1 never ejects a device unless a future
     /// platform adapter explicitly honors this persisted request.
     #[serde(default)]
@@ -92,6 +98,84 @@ impl DitContact {
         self.contact = self.contact.trim().to_string();
         (!self.name.is_empty()).then_some(self)
     }
+}
+
+/// What the operator says this job is: the production it belongs to and
+/// anything the next person opening the report needs to know about the card.
+///
+/// Every field here is typed by a person and verified by nothing. Evidence
+/// carries it because a proof nobody can place is a proof nobody uses, but no
+/// value here is ever measured, compared against the media or allowed near a
+/// verdict. Notes travel beside the proof, never inside it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct JobNotes {
+    #[serde(default)]
+    pub project: String,
+    #[serde(default)]
+    pub shoot_day: String,
+    #[serde(default)]
+    pub reel: String,
+    #[serde(default)]
+    pub operator: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+/// A label is one line of a report header; the free note is a paragraph. Both
+/// are bounded so a pasted document cannot grow every export of this job.
+pub const JOB_NOTE_LABEL_LIMIT: usize = 120;
+pub const JOB_NOTE_TEXT_LIMIT: usize = 2000;
+
+impl JobNotes {
+    pub fn normalized(mut self) -> Self {
+        self.project = normalize_note(&self.project, JOB_NOTE_LABEL_LIMIT);
+        self.shoot_day = normalize_note(&self.shoot_day, JOB_NOTE_LABEL_LIMIT);
+        self.reel = normalize_note(&self.reel, JOB_NOTE_LABEL_LIMIT);
+        self.operator = normalize_note(&self.operator, JOB_NOTE_LABEL_LIMIT);
+        self.note = normalize_note(&self.note, JOB_NOTE_TEXT_LIMIT);
+        self
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.project.is_empty()
+            && self.shoot_day.is_empty()
+            && self.reel.is_empty()
+            && self.operator.is_empty()
+            && self.note.is_empty()
+    }
+}
+
+/// Notes reach CSV, TXT and HTML through the same evidence pipeline that renders
+/// media paths, so a newline or a tab typed into a note must not be able to
+/// invent a row or a column. Every control character — and the bidirectional
+/// overrides that let text lie about its own order — becomes a single space, and
+/// the value is cut on a character boundary at `limit` characters.
+fn normalize_note(value: &str, limit: usize) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if character.is_control()
+                || matches!(
+                    character,
+                    '\u{061c}'
+                        | '\u{200e}'
+                        | '\u{200f}'
+                        | '\u{2028}'
+                        | '\u{2029}'
+                        | '\u{202a}'..='\u{202e}'
+                        | '\u{2066}'..='\u{2069}'
+                )
+            {
+                ' '
+            } else {
+                character
+            }
+        })
+        .take(limit)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -146,7 +230,9 @@ impl HashPolicy {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OffloadProgress {
-    pub phase: String, // scanning | copying | mhl | done
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    pub phase: String, // scanning | copying | mhl | done | failed
     pub current_file: String,
     pub file_index: usize,
     pub total_files: usize,
@@ -320,6 +406,10 @@ pub struct OffloadSummary {
     pub destination_preflight: Vec<DestinationPreflight>,
     #[serde(default)]
     pub report_contacts: Vec<DitContact>,
+    /// Operator/project notes as they were supplied when this job started. They
+    /// are context for whoever reads the evidence and are never an input to it.
+    #[serde(default)]
+    pub notes: JobNotes,
     /// Stored for auditability. Defaults to false and is not actioned by the
     /// core engine in v0.1.
     #[serde(default)]
@@ -505,13 +595,25 @@ fn auto_eject_destinations(_volumes: &[VolumeIdentity]) -> Vec<String> {
     vec!["Auto-eject is currently supported only on macOS; destinations remain mounted.".into()]
 }
 
+/// Источник, каким его увидел скан: файлы для копирования и каталоги, чьи
+/// оригинальные даты копия обязана вернуть на место.
+struct SourceScan {
+    files: Vec<ScannedFile>,
+    directories: Vec<timestamps::SourceDirectory>,
+    skipped_symlinks: Vec<String>,
+    timestamp_warnings: Vec<String>,
+}
+
 /// Рекурсивный скан источника с ignore-паттернами MHL (.DS_Store, ascmhl/ и т.п.).
-fn scan_source(root: &Path) -> Result<Vec<ScannedFile>> {
+fn scan_source(root: &Path) -> Result<SourceScan> {
     let patterns: Vec<String> = mhl::DEFAULT_IGNORE_PATTERNS
         .iter()
         .map(|s| s.to_string())
         .collect();
     let mut out = Vec::new();
+    let mut directories = Vec::new();
+    let mut skipped_symlinks = Vec::new();
+    let mut timestamp_warnings = Vec::new();
     let mut stack = vec![root.to_path_buf()];
 
     while let Some(dir) = stack.pop() {
@@ -520,22 +622,61 @@ fn scan_source(root: &Path) -> Result<Vec<ScannedFile>> {
         for entry in entries {
             let entry = entry?;
             let path = entry.path();
-            if entry.file_type()?.is_symlink() {
-                continue;
-            }
             let rel_path = path
                 .strip_prefix(root)
                 .expect("entry is under root by construction");
-            let rel = rel_path
+            let rel_raw = rel_path
                 .to_str()
-                .with_context(|| format!("Source path is not valid UTF-8: {:?}", rel_path))?
-                .replace('\\', "/");
+                .with_context(|| format!("Source path is not valid UTF-8: {:?}", rel_path))?;
+            #[cfg(unix)]
+            if rel_raw.contains('\\') {
+                bail!(
+                    "Source path contains unsafe backslash character on Unix: {:?}",
+                    rel_path
+                );
+            }
+            let rel = rel_raw.replace('\\', "/");
+            if entry.file_type()?.is_symlink() {
+                if !mhl::should_ignore(&rel, &patterns) {
+                    skipped_symlinks.push(rel);
+                }
+                continue;
+            }
             validate_portable_relative_path(&rel)?;
             if mhl::should_ignore(&rel, &patterns) {
                 continue;
             }
             let meta = entry.metadata()?;
             if meta.is_dir() {
+                // Дату каталога читаем до копирования: любая запись внутрь
+                // сдвинет её вперёд, и оригинал уже не восстановить.
+                let modified = match meta.modified() {
+                    Ok(t) => Some(t),
+                    Err(err) => {
+                        timestamp_warnings.push(format!(
+                            "Could not read source modification date for folder {rel}: {err}"
+                        ));
+                        None
+                    }
+                };
+                let created = match meta.created() {
+                    Ok(t) => Some(t),
+                    Err(err) => {
+                        if timestamps::CREATION_TIME_SUPPORTED
+                            && err.kind() != std::io::ErrorKind::Unsupported
+                        {
+                            timestamp_warnings.push(format!(
+                                "Could not read source creation date for folder {rel}: {err}"
+                            ));
+                        }
+                        None
+                    }
+                };
+                directories.push(timestamps::SourceDirectory {
+                    rel_path: rel.clone(),
+                    modified,
+                    created,
+                });
                 stack.push(path);
             } else if meta.is_file() {
                 let file_identity = metadata_identity(&path, &meta);
@@ -547,13 +688,33 @@ fn scan_source(root: &Path) -> Result<Vec<ScannedFile>> {
                     file_identity,
                 });
             }
-            // Симлинки пропускаем: на картах их не бывает, а follow — риск выйти за root.
         }
     }
 
     // Стабильный порядок: линейное чтение карты + детерминированный MHL.
     out.sort_by(|a, b| a.rel.cmp(&b.rel));
-    Ok(out)
+    directories.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+    skipped_symlinks.sort();
+    Ok(SourceScan {
+        files: out,
+        directories,
+        skipped_symlinks,
+        timestamp_warnings,
+    })
+}
+
+/// The source as the offload itself enumerates it: same ignore patterns, same
+/// portability validation, same POSIX relative paths. The incremental plan has
+/// to agree with the copy it predicts, so it must not walk the tree its own way.
+pub fn scan_source_entries(root: &Path) -> Result<Vec<incremental::SourceEntry>> {
+    Ok(scan_source(root)?
+        .files
+        .into_iter()
+        .map(|file| incremental::SourceEntry {
+            rel_path: file.rel,
+            size: file.size,
+        })
+        .collect())
 }
 
 fn validate_portable_relative_path(rel_path: &str) -> Result<()> {
@@ -706,6 +867,23 @@ impl SafetyGate {
     }
 }
 
+const MAX_TIMESTAMP_WARNING_DETAILS: usize = 5;
+
+fn collect_copy_timestamp_warnings(
+    results: &[CopyFileResult],
+    affected_paths: &mut HashSet<PathBuf>,
+    details: &mut Vec<String>,
+) {
+    for result in results {
+        if !result.metadata_warnings.is_empty()
+            && affected_paths.insert(result.dest_path.clone())
+            && details.len() < MAX_TIMESTAMP_WARNING_DETAILS
+        {
+            details.push(result.metadata_warnings.join("; "));
+        }
+    }
+}
+
 fn hashes_to_task(results: &[HashResult]) -> checkpoint::TaskHashes {
     let mut th = checkpoint::TaskHashes::default();
     for r in results {
@@ -716,6 +894,7 @@ fn hashes_to_task(results: &[HashResult]) -> checkpoint::TaskHashes {
             HashAlgorithm::XXH128 => th.xxh128 = hex,
             HashAlgorithm::BLAKE3 => th.blake3 = hex,
             HashAlgorithm::SHA256 => th.sha256 = hex,
+            HashAlgorithm::SHA1 | HashAlgorithm::C4 => {}
             HashAlgorithm::MD5 => th.md5 = hex,
         }
     }
@@ -817,9 +996,37 @@ pub async fn run_offload(
     pause: Option<&AtomicBool>,
     on_progress: &(dyn Fn(OffloadProgress) + Send + Sync),
 ) -> Result<OffloadSummary> {
-    let result = run_offload_inner(req, cancel, pause, on_progress).await;
+    // A checkpoint job is immutable: callers may resume it only with the
+    // request stored when it was created. This also protects CLI callers that
+    // accidentally reuse --job with different source, destinations or notes.
+    let stored_job = match (&req.checkpoint_db, &req.job_id) {
+        (Some(db_path), Some(job_id)) => {
+            let conn = checkpoint::open_db(db_path)?;
+            checkpoint::get_job(&conn, job_id)?
+        }
+        _ => None,
+    };
+    if let Some(record) = &stored_job {
+        if record.status == "completed" {
+            bail!("Job is already completed; start a new job instead of resuming it");
+        }
+        if record.config_json.is_none() {
+            bail!(
+                "Checkpoint job {} has no stored configuration and cannot be resumed",
+                record.id
+            );
+        }
+    }
+    let stored_request = stored_job
+        .as_ref()
+        .and_then(|record| record.config_json.as_deref())
+        .map(serde_json::from_str::<OffloadRequest>)
+        .transpose()?;
+    let effective_req = stored_request.as_ref().unwrap_or(req);
+    let result = run_offload_inner(effective_req, cancel, pause, on_progress).await;
     if let Err(error) = &result {
-        if let (Some(db_path), Some(job_id)) = (&req.checkpoint_db, &req.job_id) {
+        if let (Some(db_path), Some(job_id)) = (&effective_req.checkpoint_db, &effective_req.job_id)
+        {
             if let Ok(conn) = checkpoint::open_db(db_path) {
                 if checkpoint::get_job(&conn, job_id).ok().flatten().is_some() {
                     let status = if cancel
@@ -865,18 +1072,26 @@ async fn run_offload_inner(
         bail!("small_file_concurrency must be in the range 1..=8");
     }
     let mut warnings = Vec::new();
+    let mut file_timestamp_warning_paths = HashSet::new();
+    let mut file_timestamp_warning_details = Vec::new();
+    if let Some(warning) = timestamps::creation_time_support_warning() {
+        warnings.push(warning.to_string());
+    }
     if req.profile == VerificationProfile::ArchiveMax && req.checkpoint_db.is_none() {
         warnings.push(
             "Local checkpoint/evidence database is disabled; SAFE_TO_FORMAT is unavailable".into(),
         );
     }
+    let canonical_source = std::fs::canonicalize(&req.source)
+        .with_context(|| format!("Failed to resolve source path {:?}", req.source))?;
     let source_volume = identify_volume(&req.source)?;
     let mut destination_volume_keys = HashSet::new();
     let mut physical_destination_keys = HashSet::new();
     let mut destination_volumes = Vec::new();
+    let mut canonical_destinations: Vec<PathBuf> = Vec::with_capacity(req.destinations.len());
     for dest in &req.destinations {
         // Получатель внутри источника = бесконечная рекурсия; источник внутри
-        // получателя = риск самоперезаписи. Оба запрещены.
+        // получателя = риск самоперезаписи. Оба запрещены (проверяем и до, и после canonicalize).
         if dest.starts_with(&req.source) || req.source.starts_with(dest) {
             bail!(
                 "Destination {:?} overlaps with source {:?}",
@@ -885,6 +1100,27 @@ async fn run_offload_inner(
             );
         }
         ensure_destination_directory(dest)?;
+        let canonical_dest = std::fs::canonicalize(dest)
+            .with_context(|| format!("Failed to resolve destination path {:?}", dest))?;
+        if canonical_dest.starts_with(&canonical_source)
+            || canonical_source.starts_with(&canonical_dest)
+        {
+            bail!(
+                "Destination {:?} overlaps with source {:?} after path resolution",
+                dest,
+                req.source
+            );
+        }
+        for prev in &canonical_destinations {
+            if canonical_dest.starts_with(prev) || prev.starts_with(&canonical_dest) {
+                bail!(
+                    "Destinations {:?} and {:?} overlap after path resolution",
+                    prev,
+                    dest
+                );
+            }
+        }
+        canonical_destinations.push(canonical_dest);
         if req.profile == VerificationProfile::ArchiveMax {
             let identity = identify_volume(dest)?;
             if identity.key == source_volume.key {
@@ -945,11 +1181,20 @@ async fn run_offload_inner(
         .job_id
         .clone()
         .unwrap_or_else(|| format!("job-{}", chrono::Utc::now().format("%Y%m%d-%H%M%S%.3f")));
+    // Notes are normalized once, before the job config is stored, so the stored
+    // config, the evidence snapshot and the history row all show the operator
+    // the same text. A resume deserializes that config, which is why the notes
+    // a job carries are the ones it was started with — the same way its source
+    // and its destinations are.
+    let notes = req.notes.clone().normalized();
     let (conn, is_resume) = match &req.checkpoint_db {
         Some(db_path) => {
             let conn = checkpoint::open_db(db_path)?;
             let existed = checkpoint::get_job(&conn, &job_id)?.is_some();
-            let config_json = serde_json::to_string(req)?;
+            let config_json = serde_json::to_string(&OffloadRequest {
+                notes: notes.clone(),
+                ..req.clone()
+            })?;
             checkpoint::create_job(
                 &conn,
                 &job_id,
@@ -976,6 +1221,7 @@ async fn run_offload_inner(
 
     // ── Скан ───────────────────────────────────────────────────────────────
     on_progress(OffloadProgress {
+        job_id: Some(job_id.clone()),
         phase: "scanning".into(),
         current_file: String::new(),
         file_index: 0,
@@ -983,11 +1229,38 @@ async fn run_offload_inner(
         bytes_done: 0,
         bytes_total: 0,
     });
-    let files = scan_source(&req.source)?;
+    let SourceScan {
+        files,
+        directories: source_directories,
+        skipped_symlinks,
+        timestamp_warnings: scan_timestamp_warnings,
+    } = scan_source(&req.source)?;
+    if !skipped_symlinks.is_empty() {
+        warnings.push(format!(
+            "Source contains {} symbolic link(s) that were skipped ({}); SAFE_TO_FORMAT is withheld until reviewed",
+            skipped_symlinks.len(),
+            skipped_symlinks
+                .iter()
+                .take(5)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    warnings.extend(scan_timestamp_warnings);
     if files.is_empty() {
         bail!("Source contains no files: {:?}", req.source);
     }
     let mut normalized_paths = HashSet::new();
+    for dir in &source_directories {
+        let key = collision_key(&dir.rel_path);
+        if !normalized_paths.insert(key) {
+            bail!(
+                "Source contains directory paths that collide on a case-insensitive destination: {}",
+                dir.rel_path
+            );
+        }
+    }
     for file in &files {
         let key = collision_key(&file.rel);
         if !normalized_paths.insert(key) {
@@ -1010,6 +1283,24 @@ async fn run_offload_inner(
         );
     }
     let bytes_total: u64 = files.iter().map(|f| f.size).sum();
+    let mut empty_dirs: Vec<&str> = {
+        let mut holds_file = HashSet::new();
+        for f in &files {
+            let mut rest = f.rel.as_str();
+            while let Some((parent, _)) = rest.rsplit_once('/') {
+                if !holds_file.insert(parent) {
+                    break;
+                }
+                rest = parent;
+            }
+        }
+        source_directories
+            .iter()
+            .filter(|d| !holds_file.contains(d.rel_path.as_str()))
+            .map(|d| d.rel_path.as_str())
+            .collect()
+    };
+    empty_dirs.sort_unstable();
     let source_snapshot = files
         .iter()
         .map(|file| SourceSnapshotEntry {
@@ -1019,7 +1310,14 @@ async fn run_offload_inner(
             file_identity: &file.file_identity,
         })
         .collect::<Vec<_>>();
-    let source_snapshot_json = serde_json::to_string(&source_snapshot)?;
+    let source_snapshot_json = if empty_dirs.is_empty() {
+        serde_json::to_string(&source_snapshot)?
+    } else {
+        serde_json::to_string(&serde_json::json!({
+            "files": source_snapshot,
+            "emptyDirs": empty_dirs,
+        }))?
+    };
 
     // New jobs reserve the complete source before their first read. A resume
     // validates each remaining write in copy_engine instead: already verified
@@ -1050,6 +1348,87 @@ async fn run_offload_inner(
             checkpoint::recover_job(conn, &job_id)?;
         }
         checkpoint::update_job_status(conn, &job_id, "running")?;
+    }
+
+    // ── Pre-copy ASC MHL append check ──────────────────────────────────────
+    // Verify any existing ASC MHL history BEFORE writing a single media byte so
+    // an incompatible (legacy SHA-256) or tampered chain fails cleanly with zero writes.
+    if req.write_mhl {
+        let mut preflight_failures = Vec::new();
+        for dest_root in &req.destinations {
+            if let Err(error) = mhl::preflight_append(dest_root).await {
+                preflight_failures.push(OffloadFailure {
+                    file: "ascmhl".into(),
+                    destination: Some(dest_root.display().to_string()),
+                    error: format!("MHL generation failed: {error:#}"),
+                });
+            }
+        }
+        if !preflight_failures.is_empty() {
+            let hash_policy = HashPolicy::for_request(req);
+            let failed = preflight_failures.len();
+            let summary = OffloadSummary {
+                evidence_schema_version: 3,
+                app_name: "ProofCat".into(),
+                app_version: env!("CARGO_PKG_VERSION").into(),
+                commit: option_env!("GIT_COMMIT").unwrap_or("unknown").into(),
+                started_at: started_at.to_rfc3339(),
+                finished_at: chrono::Utc::now().to_rfc3339(),
+                job_id: job_id.clone(),
+                total_files: files.len(),
+                copied: 0,
+                skipped: 0,
+                failed,
+                bytes_copied: 0,
+                failures: preflight_failures,
+                mhl_paths: Vec::new(),
+                profile: req.profile,
+                hash_policy,
+                verdict: OffloadVerdict::Failed,
+                safe_to_format: false,
+                verified_replicas: 0,
+                verification_failed: 0,
+                effective_small_file_workers: 1,
+                warnings,
+                observations: Vec::new(),
+                replicas: Vec::new(),
+                repairs: Vec::new(),
+                source_volume,
+                destination_volumes,
+                source_snapshot: files
+                    .iter()
+                    .map(|file| SourceFileEvidence {
+                        path: file.rel.clone(),
+                        size: file.size,
+                        modified_ns: file.modified_ns,
+                        file_identity: file.file_identity.clone(),
+                    })
+                    .collect(),
+                destination_preflight,
+                report_contacts,
+                notes,
+                auto_eject_requested: req.auto_eject,
+            };
+            if let Some(conn) = &conn {
+                let summary_json = serde_json::to_string(&summary)?;
+                checkpoint::finalize_job_evidence_atomic(
+                    conn,
+                    &summary.job_id,
+                    "failed",
+                    &summary_json,
+                )?;
+            }
+            on_progress(OffloadProgress {
+                job_id: Some(summary.job_id.clone()),
+                phase: "failed".into(),
+                current_file: String::new(),
+                file_index: 0,
+                total_files: files.len(),
+                bytes_done: 0,
+                bytes_total,
+            });
+            return Ok(summary);
+        }
     }
 
     // ── Копирование ────────────────────────────────────────────────────────
@@ -1147,6 +1526,7 @@ async fn run_offload_inner(
             Vec<String>,
             Result<Vec<CopyFileResult>>,
         );
+        let job_id_ref = job_id.as_str();
         let outcomes: Vec<ParallelCopyOutcome> =
             stream::iter(work.into_iter().map(|(index, dest_paths, task_ids)| {
                 let file = &files_ref[index];
@@ -1154,6 +1534,7 @@ async fn run_offload_inner(
                 let copy_config_ref = &copy_config;
                 async move {
                     on_progress(OffloadProgress {
+                        job_id: Some(job_id_ref.to_string()),
                         phase: "copying".into(),
                         current_file: file.rel.clone(),
                         file_index: index + 1,
@@ -1171,6 +1552,7 @@ async fn run_offload_inner(
                                 pause_flag: pause,
                                 on_progress: Some(Box::new(|written, total| {
                                     on_progress(OffloadProgress {
+                                        job_id: Some(job_id_ref.to_string()),
                                         phase: "copyingData".into(),
                                         current_file: file.rel.clone(),
                                         file_index: index + 1,
@@ -1199,6 +1581,11 @@ async fn run_offload_inner(
             let file = &files[index];
             match outcome {
                 Ok(results) => {
+                    collect_copy_timestamp_warnings(
+                        &results,
+                        &mut file_timestamp_warning_paths,
+                        &mut file_timestamp_warning_details,
+                    );
                     let mut copy_hashes = results
                         .iter()
                         .find(|result| !result.hash_results.is_empty())
@@ -1343,6 +1730,7 @@ async fn run_offload_inner(
         }
         let source_pre_hashes = if req.profile == VerificationProfile::ArchiveMax {
             on_progress(OffloadProgress {
+                job_id: Some(job_id.clone()),
                 phase: "sourcePreRead".into(),
                 current_file: file.rel.clone(),
                 file_index: idx + 1,
@@ -1366,6 +1754,7 @@ async fn run_offload_inner(
         };
 
         on_progress(OffloadProgress {
+            job_id: Some(job_id.clone()),
             phase: "copying".into(),
             current_file: file.rel.clone(),
             file_index: idx + 1,
@@ -1374,7 +1763,20 @@ async fn run_offload_inner(
             bytes_total,
         });
 
-        let dest_paths: Vec<PathBuf> = req.destinations.iter().map(|d| d.join(&file.rel)).collect();
+        let dest_paths: Vec<PathBuf> = req
+            .destinations
+            .iter()
+            .map(|d| {
+                let candidate = d.join(&file.rel);
+                timestamps::verify_confined_path(d, &candidate).with_context(|| {
+                    format!(
+                        "Destination path {:?} escapes root {:?} or traverses a symbolic link",
+                        candidate, d
+                    )
+                })?;
+                Ok(candidate)
+            })
+            .collect::<Result<Vec<_>>>()?;
         let task_ids: Vec<String> = (0..dest_paths.len())
             .map(|di| format!("{}-f{}-d{}", job_id, idx, di))
             .collect();
@@ -1397,6 +1799,7 @@ async fn run_offload_inner(
             pause_flag: pause,
             on_progress: Some(Box::new(|written, total| {
                 on_progress(OffloadProgress {
+                    job_id: Some(job_id.clone()),
                     phase: "copyingData".into(),
                     current_file: file.rel.clone(),
                     file_index: idx + 1,
@@ -1415,6 +1818,11 @@ async fn run_offload_inner(
         drop(copy_permits);
         match copy_result {
             Ok(results) => {
+                collect_copy_timestamp_warnings(
+                    &results,
+                    &mut file_timestamp_warning_paths,
+                    &mut file_timestamp_warning_details,
+                );
                 let mut copy_hashes = results
                     .iter()
                     .find(|result| !result.hash_results.is_empty())
@@ -1502,6 +1910,7 @@ async fn run_offload_inner(
                             .collect::<Vec<_>>();
                         let readback_successes_ref = readback_successes.as_slice();
                         let scheduler_ref = &io_scheduler;
+                        let job_id_ref = job_id.as_str();
                         stream::iter((0..results.len()).map(move |di| {
                             let dest_path = &dest_paths_ref[di];
                             let result_success = readback_successes_ref[di];
@@ -1519,6 +1928,7 @@ async fn run_offload_inner(
                                     Err(error) => return Some(Err(error)),
                                 };
                                 on_progress(OffloadProgress {
+                                    job_id: Some(job_id_ref.to_string()),
                                     phase: "destinationVerify".into(),
                                     current_file: format!("{} → {}", file_rel, dest_path.display()),
                                     file_index: idx + 1,
@@ -1691,6 +2101,7 @@ async fn run_offload_inner(
                             };
                             repair_count += 1;
                             on_progress(OffloadProgress {
+                                job_id: Some(job_id.clone()),
                                 phase: "repairing".into(),
                                 current_file: format!("{} → {}", file.rel, dest_path.display()),
                                 file_index: idx + 1,
@@ -1713,6 +2124,7 @@ async fn run_offload_inner(
                                 pause_flag: pause,
                                 on_progress: Some(Box::new(|written, total| {
                                     on_progress(OffloadProgress {
+                                        job_id: Some(job_id.clone()),
                                         phase: "repairingData".into(),
                                         current_file: format!(
                                             "{} → {}",
@@ -1733,6 +2145,13 @@ async fn run_offload_inner(
                                 &repair_control,
                             )
                             .await;
+                            if let Ok(copied_result) = &repair_result {
+                                collect_copy_timestamp_warnings(
+                                    std::slice::from_ref(copied_result),
+                                    &mut file_timestamp_warning_paths,
+                                    &mut file_timestamp_warning_details,
+                                );
+                            }
                             let repair_ok = match repair_result {
                                 Ok(ref copied_result)
                                     if hashes_match(
@@ -1741,6 +2160,7 @@ async fn run_offload_inner(
                                     ) =>
                                 {
                                     on_progress(OffloadProgress {
+                                        job_id: Some(job_id.clone()),
                                         phase: "repairReadback".into(),
                                         current_file: format!(
                                             "{} → {}",
@@ -1912,17 +2332,27 @@ async fn run_offload_inner(
                 }
                 file_hashes.insert(rel.clone(), interoperable);
                 let dest_file = dest_root.join(rel);
-                let size = files
-                    .iter()
-                    .find(|f| &f.rel == rel)
-                    .map(|f| f.size)
-                    .unwrap_or(0);
-                let modified = tokio::fs::metadata(&dest_file)
+                let scanned = files.iter().find(|f| &f.rel == rel);
+                let size = scanned.map(|f| f.size).unwrap_or(0);
+                let modified = match tokio::fs::metadata(&dest_file)
                     .await
-                    .ok()
-                    .and_then(|m| m.modified().ok())
-                    .map(chrono::DateTime::<chrono::Utc>::from)
-                    .unwrap_or_else(chrono::Utc::now);
+                    .and_then(|m| m.modified())
+                {
+                    Ok(time) => chrono::DateTime::<chrono::Utc>::from(time),
+                    Err(error) => {
+                        warnings.push(format!(
+                            "Could not read destination modification time for {}: {error}",
+                            dest_file.display()
+                        ));
+                        scanned
+                            .and_then(|f| {
+                                let secs = i64::try_from(f.modified_ns / 1_000_000_000).ok()?;
+                                let nanos = (f.modified_ns % 1_000_000_000) as u32;
+                                chrono::DateTime::<chrono::Utc>::from_timestamp(secs, nanos)
+                            })
+                            .unwrap_or_else(chrono::Utc::now)
+                    }
+                };
                 file_metadata.insert(rel.clone(), (size, modified));
             }
             if file_hashes.is_empty() {
@@ -1930,6 +2360,7 @@ async fn run_offload_inner(
             }
 
             on_progress(OffloadProgress {
+                job_id: Some(job_id.clone()),
                 phase: "mhl".into(),
                 current_file: dest_root.display().to_string(),
                 file_index: di + 1,
@@ -1965,11 +2396,97 @@ async fn run_offload_inner(
         }
     }
 
-    // ── Финал ──────────────────────────────────────────────────────────────
+    let file_timestamp_warning_count = file_timestamp_warning_paths.len();
+    if file_timestamp_warning_count > 0 {
+        warnings.push(format!(
+            "Timestamps could not be preserved for {file_timestamp_warning_count} destination files"
+        ));
+        warnings.append(&mut file_timestamp_warning_details);
+        if file_timestamp_warning_count > MAX_TIMESTAMP_WARNING_DETAILS {
+            warnings.push(format!(
+                "{} more destination files could not preserve their timestamps",
+                file_timestamp_warning_count - MAX_TIMESTAMP_WARNING_DETAILS
+            ));
+        }
+    }
+
+    // ── Оригинальные даты каталогов ────────────────────────────────────────
+    // Последним шагом по получателю: копия, ремонт и запись ASC MHL — каждая
+    // из них двигает дату каталога вперёд, так что вернуть её раньше значит
+    // вернуть её зря. Ни одна неудача здесь не роняет задание: байты уже
+    // записаны, прочитаны обратно и сверены — дата не входит в вердикт.
+    {
+        let restore_plan = timestamps::plan_restore(
+            &source_directories,
+            &files
+                .iter()
+                .map(|file| file.rel.clone())
+                .collect::<Vec<_>>(),
+        );
+        for dest_root in &req.destinations {
+            let outcome = timestamps::restore_directories(dest_root, &restore_plan);
+            if outcome.failed > 0 {
+                warnings.push(format!(
+                    "{}: {} of {} folder dates could not be restored",
+                    dest_root.display(),
+                    outcome.failed,
+                    restore_plan.len()
+                ));
+                warnings.extend(outcome.warnings);
+            }
+        }
+    }
+
+    // ── Повторная проверка физической идентичности перед вердиктом ─────────
+    if req.profile == VerificationProfile::ArchiveMax && failures.is_empty() {
+        for (dest_root, recorded) in req.destinations.iter().zip(destination_volumes.iter()) {
+            match identify_volume(dest_root) {
+                Ok(current) => {
+                    if current.key != recorded.key || current.fingerprint != recorded.fingerprint {
+                        warnings.push(format!(
+                            "Destination {} volume identity changed during job; SAFE_TO_FORMAT is withheld",
+                            dest_root.display()
+                        ));
+                    } else if recorded.is_physical && !current.is_physical {
+                        warnings.push(format!(
+                            "Destination {} could no longer be confirmed as a physical device before finalization",
+                            dest_root.display()
+                        ));
+                    }
+                }
+                Err(error) => {
+                    warnings.push(format!(
+                        "Could not re-confirm volume identity for {} before finalization: {error}",
+                        dest_root.display()
+                    ));
+                }
+            }
+        }
+    }
+
+    // ── Auto-eject (ДО вычисления итогового вердикта, чтобы предупреждение удерживало SAFE_TO_FORMAT)
+    if req.auto_eject && failures.is_empty() {
+        warnings.extend(auto_eject_destinations(&destination_volumes));
+    }
+
+    // ── Финал: единая точка вычисления вердикта и персистентной записи улик ─
     let failed = failures.len();
+    let persistent_db = conn.as_ref().is_some_and(checkpoint::is_persistent_file_db);
+    if conn.is_some() && !persistent_db {
+        warnings.push(
+            "Checkpoint database is not a persistent local file; SAFE_TO_FORMAT is withheld".into(),
+        );
+    }
+
     let all_archive_verified = req.profile == VerificationProfile::ArchiveMax
         && failed == 0
         && verified_replicas == files.len() * req.destinations.len();
+    if all_archive_verified && req.destinations.len() < 2 {
+        warnings.push(
+            "Only one independently verified destination exists; source media must not be formatted"
+                .into(),
+        );
+    }
     let safe_to_format = SafetyGate {
         archive_verified: all_archive_verified,
         destination_count: req.destinations.len(),
@@ -1977,16 +2494,14 @@ async fn run_offload_inner(
         physical_destination_count: physical_destination_keys.len(),
         write_mhl: req.write_mhl,
         mhl_count: mhl_paths.len(),
-        evidence_persisted: conn.is_some(),
+        evidence_persisted: persistent_db,
         warning_count: warnings.len(),
     }
     .allows_format();
-    if all_archive_verified && req.destinations.len() < 2 {
-        warnings.push(
-            "Only one independently verified destination exists; source media must not be formatted"
-                .into(),
-        );
-    }
+
+    // Invariant: SAFE_TO_FORMAT is impossible whenever any operator warning exists.
+    debug_assert!(!safe_to_format || warnings.is_empty());
+
     let verdict = if failed > 0 {
         OffloadVerdict::Failed
     } else if safe_to_format {
@@ -1996,14 +2511,6 @@ async fn run_offload_inner(
     } else {
         OffloadVerdict::CopyComplete
     };
-    on_progress(OffloadProgress {
-        phase: "done".into(),
-        current_file: String::new(),
-        file_index: files.len(),
-        total_files: files.len(),
-        bytes_done: bytes_total,
-        bytes_total,
-    });
 
     // A resumed job exports the complete persisted evidence history, not just
     // the observations produced after this process started.
@@ -2014,8 +2521,9 @@ async fn run_offload_inner(
         replicas = deserialize_payloads(checkpoint::get_replica_state_payloads(conn, &job_id)?)?;
     }
 
-    let mut summary = OffloadSummary {
-        evidence_schema_version: 2,
+    let summary = OffloadSummary {
+        // v3 adds operator/project notes to the snapshot and to the CSV export.
+        evidence_schema_version: 3,
         app_name: "ProofCat".into(),
         app_version: env!("CARGO_PKG_VERSION").into(),
         commit: option_env!("GIT_COMMIT").unwrap_or("unknown").into(),
@@ -2053,26 +2561,23 @@ async fn run_offload_inner(
             .collect(),
         destination_preflight,
         report_contacts,
+        notes,
         auto_eject_requested: req.auto_eject,
     };
-    if req.auto_eject && summary.failed == 0 {
-        // This runs only after all writes, readbacks and MHL generations have
-        // produced an immutable local evidence snapshot in memory.
-        summary
-            .warnings
-            .extend(auto_eject_destinations(&summary.destination_volumes));
-    }
     if let Some(conn) = &conn {
         let status = if failed == 0 { "completed" } else { "failed" };
-        checkpoint::update_job_status(conn, &summary.job_id, status)?;
-        checkpoint::save_job_summary(conn, &summary.job_id, &serde_json::to_string(&summary)?)?;
-        checkpoint::append_job_event(
-            conn,
-            &summary.job_id,
-            "jobEvidence",
-            &serde_json::to_string(&summary)?,
-        )?;
+        let summary_json = serde_json::to_string(&summary)?;
+        checkpoint::finalize_job_evidence_atomic(conn, &summary.job_id, status, &summary_json)?;
     }
+    on_progress(OffloadProgress {
+        job_id: Some(summary.job_id.clone()),
+        phase: if failed == 0 { "done" } else { "failed" }.into(),
+        current_file: String::new(),
+        file_index: files.len(),
+        total_files: files.len(),
+        bytes_done: bytes_total,
+        bytes_total,
+    });
     Ok(summary)
 }
 
@@ -2189,6 +2694,41 @@ mod tests {
     }
 
     #[test]
+    fn timestamp_warning_evidence_keeps_an_exact_count_and_five_details() {
+        let mut results: Vec<CopyFileResult> = (0..8)
+            .map(|index| CopyFileResult {
+                source_path: PathBuf::from(format!("source-{index}.mov")),
+                dest_path: PathBuf::from(format!("destination-{index}.mov")),
+                bytes_copied: 1,
+                hash_results: Vec::new(),
+                success: true,
+                skipped: false,
+                error: None,
+                metadata_warnings: vec![format!("timestamp warning {index}")],
+            })
+            .collect();
+        results.push(CopyFileResult {
+            source_path: PathBuf::from("source-duplicate.mov"),
+            dest_path: PathBuf::from("destination-0.mov"),
+            bytes_copied: 1,
+            hash_results: Vec::new(),
+            success: true,
+            skipped: false,
+            error: None,
+            metadata_warnings: vec!["second warning for the same file".into()],
+        });
+        let mut affected_paths = HashSet::new();
+        let mut details = Vec::new();
+
+        collect_copy_timestamp_warnings(&results, &mut affected_paths, &mut details);
+
+        assert_eq!(affected_paths.len(), 8);
+        assert_eq!(details.len(), MAX_TIMESTAMP_WARNING_DETAILS);
+        assert_eq!(details[0], "timestamp warning 0");
+        assert_eq!(details[4], "timestamp warning 4");
+    }
+
+    #[test]
     fn disconnected_device_error_is_humanized() {
         assert_eq!(
             user_facing_storage_message("Device not configured (os error 6)"),
@@ -2218,6 +2758,7 @@ mod tests {
             job_id: None,
             small_file_concurrency: 1,
             report_contacts: Vec::new(),
+            notes: JobNotes::default(),
             auto_eject: false,
         };
 
@@ -2246,6 +2787,449 @@ mod tests {
         assert_eq!(progress.failed, 0);
     }
 
+    /// The card's own clock is the only ordering a tree carries for free, and
+    /// the copy is what destroys it: every file written into a folder moves
+    /// that folder to "now".
+    #[tokio::test]
+    async fn an_offload_hands_the_archive_the_dates_the_card_carried() {
+        let src = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let db = tempfile::tempdir().unwrap();
+        write_tree(src.path());
+        // Cards ship empty folders — an unused reel slot is still part of the
+        // tree the offload promises to preserve.
+        std::fs::create_dir(src.path().join("A001/MISC")).unwrap();
+
+        // Backdate after the tree exists: writing a file moves its folder.
+        let dates = [
+            ("A001", 1_500_000_000_u64),
+            ("A001/CLIP", 1_500_000_100),
+            ("A001/MISC", 1_500_000_200),
+        ];
+        for (rel, seconds) in dates {
+            timestamps::set_modified(
+                &src.path().join(rel),
+                std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds),
+            )
+            .unwrap();
+        }
+
+        let req = OffloadRequest {
+            source: src.path().to_path_buf(),
+            destinations: vec![dest.path().to_path_buf()],
+            algorithms: vec![HashAlgorithm::XXH64],
+            write_mhl: true,
+            checkpoint_db: Some(db.path().join("offload.sqlite")),
+            profile: VerificationProfile::Fast,
+            job_id: None,
+            small_file_concurrency: 1,
+            report_contacts: Vec::new(),
+            notes: JobNotes::default(),
+            auto_eject: false,
+        };
+        let summary = run_offload(&req, None, None, &|_| {}).await.unwrap();
+        assert_eq!(summary.failed, 0);
+        assert!(
+            !summary
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("folder dates")),
+            "{:?}",
+            summary.warnings
+        );
+
+        for (rel, seconds) in dates {
+            let modified = std::fs::metadata(dest.path().join(rel))
+                .unwrap()
+                .modified()
+                .unwrap()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            assert_eq!(modified, seconds, "{rel} lost the date its card carried");
+        }
+        assert!(dest.path().join("A001/MISC").is_dir());
+
+        // The destination root is the operator's folder — often shared by
+        // several cards, and the ASC MHL chain lands in it after every copy.
+        let root_modified = std::fs::metadata(dest.path())
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert!(
+            root_modified > 1_600_000_000,
+            "the root was given a card's date"
+        );
+    }
+
+    /// The plan is only worth showing if it predicts what the copy then does.
+    #[tokio::test]
+    async fn the_incremental_plan_matches_what_a_second_offload_actually_copies() {
+        let src = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        write_tree(src.path());
+
+        let req = OffloadRequest {
+            source: src.path().to_path_buf(),
+            destinations: vec![dest.path().to_path_buf()],
+            algorithms: vec![HashAlgorithm::XXH64],
+            write_mhl: true,
+            checkpoint_db: None,
+            profile: VerificationProfile::Fast,
+            job_id: None,
+            small_file_concurrency: 1,
+            report_contacts: Vec::new(),
+            notes: JobNotes::default(),
+            auto_eject: false,
+        };
+        run_offload(&req, None, None, &|_| {}).await.unwrap();
+
+        // One clip added and one grown after the first archive generation.
+        std::fs::write(src.path().join("A001/CLIP/clip3.mov"), b"third clip").unwrap();
+        std::fs::write(src.path().join("notes.txt"), b"notes, now longer").unwrap();
+
+        let files = scan_source_entries(src.path()).unwrap();
+        let index = incremental::ArchiveIndex::read(dest.path()).unwrap();
+        let plan = incremental::plan_destination(
+            dest.path().to_string_lossy().to_string(),
+            &files,
+            Some(&index),
+            None,
+            None,
+        );
+
+        assert!(plan.archive_present);
+        assert_eq!(plan.summary.new_files, 1);
+        assert_eq!(plan.summary.changed_files, 1);
+        assert_eq!(plan.summary.already_archived_files, 2);
+        assert_eq!(plan.summary.missing_from_source_files, 0);
+
+        let second = run_offload(&req, None, None, &|_| {}).await.unwrap();
+        assert_eq!(
+            second.copied,
+            plan.summary.new_files + plan.summary.changed_files
+        );
+        assert_eq!(second.skipped, plan.summary.already_archived_files);
+    }
+
+    /// The chain diff is only worth showing if it matches what the offloads
+    /// actually wrote into the archive.
+    #[tokio::test]
+    async fn the_archive_history_matches_what_the_two_offloads_wrote() {
+        use crate::offload::archive_history::{self, ChangeClass};
+
+        let src = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        write_tree(src.path());
+
+        let req = OffloadRequest {
+            source: src.path().to_path_buf(),
+            destinations: vec![dest.path().to_path_buf()],
+            algorithms: vec![HashAlgorithm::XXH64],
+            write_mhl: true,
+            checkpoint_db: None,
+            profile: VerificationProfile::Fast,
+            job_id: None,
+            small_file_concurrency: 1,
+            report_contacts: Vec::new(),
+            notes: JobNotes::default(),
+            auto_eject: false,
+        };
+        run_offload(&req, None, None, &|_| {}).await.unwrap();
+
+        std::fs::write(src.path().join("A001/CLIP/clip3.mov"), b"third clip").unwrap();
+        std::fs::write(src.path().join("notes.txt"), b"notes, now longer").unwrap();
+        run_offload(&req, None, None, &|_| {}).await.unwrap();
+
+        let history = archive_history::read_history(dest.path()).unwrap();
+        assert_eq!(history.generations.len(), 2);
+        assert!(!history.proves_current_content);
+
+        let first = &history.generations[0];
+        assert_eq!(first.generation, 1);
+        assert_eq!(first.summary.added, 3);
+        assert_eq!(first.summary.changed, 0);
+        // The manifest describes itself, and the parser agrees with the writer.
+        assert!(first.created_at.is_some());
+        assert_eq!(first.process.as_deref(), Some("transfer"));
+        assert!(first
+            .tool
+            .as_deref()
+            .is_some_and(|tool| tool.starts_with("ProofCat") && tool.len() > "ProofCat".len()));
+
+        let second = &history.generations[1];
+        assert_eq!(second.generation, 2);
+        assert_eq!(second.summary.added, 1);
+        assert_eq!(second.summary.changed, 1);
+        // A re-offload re-attests the clips it skipped, so generation 2 covers
+        // the whole archive and leaves nothing unrecorded.
+        assert_eq!(second.summary.unchanged, 2);
+        assert_eq!(second.summary.not_recorded, 0);
+        assert_eq!(second.summary.recorded_files, 4);
+        let changed = second
+            .changes
+            .iter()
+            .find(|change| change.class == ChangeClass::Changed)
+            .expect("the rewritten file is listed");
+        assert_eq!(changed.rel_path, "notes.txt");
+        assert_eq!(changed.previous_generation, Some(1));
+        assert_ne!(changed.hash, changed.previous_hash);
+        assert_eq!(history.total_paths, 4);
+        assert_eq!(history.changed_paths, 1);
+    }
+
+    /// Notes are typed by a person into an export format that is parsed by
+    /// machines. A tab, a newline or a right-to-left override must survive as
+    /// text, not as structure.
+    #[test]
+    fn a_note_is_kept_as_one_line_of_text_and_cannot_open_a_row() {
+        let notes = JobNotes {
+            project: "  Night Shift\t2\n ".into(),
+            shoot_day: "Day 4".into(),
+            reel: "A001\u{202e}vom.".into(),
+            operator: "   ".into(),
+            note: "line one\r\nline two".into(),
+        }
+        .normalized();
+
+        assert_eq!(notes.project, "Night Shift 2");
+        assert_eq!(notes.reel, "A001 vom.");
+        assert_eq!(notes.operator, "");
+        assert_eq!(notes.note, "line one  line two");
+        assert!(!notes.is_empty());
+        assert!(JobNotes::default().is_empty());
+    }
+
+    #[test]
+    fn unicode_line_separators_and_bidi_marks_cannot_forge_evidence_lines() {
+        let notes = JobNotes {
+            project: "alpha\u{2028}beta\u{2029}gamma".into(),
+            reel: "A001\u{061c}\u{200e}\u{200f}mov".into(),
+            ..JobNotes::default()
+        }
+        .normalized();
+
+        assert_eq!(notes.project, "alpha beta gamma");
+        assert_eq!(notes.reel, "A001   mov");
+    }
+
+    #[test]
+    fn a_pasted_document_cannot_grow_the_evidence_without_limit() {
+        let notes = JobNotes {
+            project: "P".repeat(JOB_NOTE_LABEL_LIMIT * 2),
+            note: "N".repeat(JOB_NOTE_TEXT_LIMIT * 2),
+            ..JobNotes::default()
+        }
+        .normalized();
+
+        assert_eq!(notes.project.chars().count(), JOB_NOTE_LABEL_LIMIT);
+        assert_eq!(notes.note.chars().count(), JOB_NOTE_TEXT_LIMIT);
+    }
+
+    /// Notes reach the evidence snapshot and the job history, and reach the
+    /// verdict from nowhere: the same job labelled and unlabelled must end the
+    /// same way.
+    #[tokio::test]
+    async fn notes_travel_with_the_job_and_never_touch_its_verdict() {
+        let src = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let db = tempfile::tempdir().unwrap();
+        let db_path = db.path().join("offload.sqlite");
+        write_tree(src.path());
+
+        let mut req = OffloadRequest {
+            source: src.path().to_path_buf(),
+            destinations: vec![dest.path().to_path_buf()],
+            algorithms: vec![HashAlgorithm::XXH64],
+            write_mhl: false,
+            checkpoint_db: Some(db_path.clone()),
+            profile: VerificationProfile::Fast,
+            job_id: None,
+            small_file_concurrency: 1,
+            report_contacts: Vec::new(),
+            notes: JobNotes::default(),
+            auto_eject: false,
+        };
+        let unlabelled = run_offload(&req, None, None, &|_| {}).await.unwrap();
+
+        let other_src = tempfile::tempdir().unwrap();
+        let other_dest = tempfile::tempdir().unwrap();
+        write_tree(other_src.path());
+        req.source = other_src.path().to_path_buf();
+        req.destinations = vec![other_dest.path().to_path_buf()];
+        req.notes = JobNotes {
+            project: " Night Shift ".into(),
+            shoot_day: "Day 4".into(),
+            reel: "A001".into(),
+            operator: "Alice".into(),
+            note: "Second card of the day".into(),
+        };
+        let labelled = run_offload(&req, None, None, &|_| {}).await.unwrap();
+
+        assert_eq!(labelled.notes.project, "Night Shift");
+        assert_eq!(labelled.notes.reel, "A001");
+        assert!(unlabelled.notes.is_empty());
+        // The label changed nothing that the media decides.
+        assert_eq!(labelled.verdict, unlabelled.verdict);
+        assert_eq!(labelled.safe_to_format, unlabelled.safe_to_format);
+        assert_eq!(labelled.copied, unlabelled.copied);
+
+        // The history row carries the project without loading per-file evidence,
+        // and an unlabelled job stays unlabelled instead of borrowing a name.
+        let conn = checkpoint::open_db(&db_path).unwrap();
+        let jobs = checkpoint::list_jobs(&conn, 0).unwrap();
+        let listed = |job_id: &str| {
+            jobs.iter()
+                .find(|entry| entry.id == job_id)
+                .expect("job is listed")
+                .project
+                .clone()
+        };
+        assert_eq!(listed(&labelled.job_id), "Night Shift");
+        assert_eq!(listed(&unlabelled.job_id), "");
+    }
+
+    #[tokio::test]
+    async fn an_existing_job_uses_its_immutable_stored_notes() {
+        let src = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let db = tempfile::tempdir().unwrap();
+        let db_path = db.path().join("offload.sqlite");
+        write_tree(src.path());
+
+        let stored = OffloadRequest {
+            source: src.path().to_path_buf(),
+            destinations: vec![dest.path().to_path_buf()],
+            algorithms: vec![HashAlgorithm::XXH64],
+            write_mhl: false,
+            checkpoint_db: Some(db_path.clone()),
+            profile: VerificationProfile::Fast,
+            job_id: Some("immutable-notes".into()),
+            small_file_concurrency: 1,
+            report_contacts: Vec::new(),
+            notes: JobNotes {
+                project: "Original".into(),
+                ..JobNotes::default()
+            },
+            auto_eject: false,
+        };
+        let conn = checkpoint::open_db(&db_path).unwrap();
+        checkpoint::create_job(
+            &conn,
+            "immutable-notes",
+            "Offload",
+            &src.path().to_string_lossy(),
+            Some(&serde_json::to_string(&stored).unwrap()),
+        )
+        .unwrap();
+        drop(conn);
+
+        let mut replacement = stored;
+        replacement.notes.project = "Replacement".into();
+        let summary = run_offload(&replacement, None, None, &|_| {})
+            .await
+            .unwrap();
+
+        assert_eq!(summary.notes.project, "Original");
+        let conn = checkpoint::open_db(&db_path).unwrap();
+        let saved: OffloadRequest = serde_json::from_str(
+            &checkpoint::get_job_config(&conn, "immutable-notes")
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved.notes.project, "Original");
+    }
+
+    #[tokio::test]
+    async fn an_existing_job_without_stored_config_is_not_redefined() {
+        let src = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let db = tempfile::tempdir().unwrap();
+        let db_path = db.path().join("offload.sqlite");
+        write_tree(src.path());
+        let conn = checkpoint::open_db(&db_path).unwrap();
+        checkpoint::create_job(
+            &conn,
+            "legacy-without-config",
+            "Legacy",
+            &src.path().to_string_lossy(),
+            None,
+        )
+        .unwrap();
+        drop(conn);
+
+        let request = OffloadRequest {
+            source: src.path().to_path_buf(),
+            destinations: vec![dest.path().to_path_buf()],
+            algorithms: vec![HashAlgorithm::XXH64],
+            write_mhl: false,
+            checkpoint_db: Some(db_path.clone()),
+            profile: VerificationProfile::Fast,
+            job_id: Some("legacy-without-config".into()),
+            small_file_concurrency: 1,
+            report_contacts: Vec::new(),
+            notes: JobNotes {
+                project: "Replacement".into(),
+                ..JobNotes::default()
+            },
+            auto_eject: false,
+        };
+
+        let error = run_offload(&request, None, None, &|_| {})
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("has no stored configuration"), "{error}");
+        let conn = checkpoint::open_db(&db_path).unwrap();
+        assert!(checkpoint::get_job_config(&conn, "legacy-without-config")
+            .unwrap()
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn a_completed_job_is_rejected_without_rerunning() {
+        let src = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let db = tempfile::tempdir().unwrap();
+        let db_path = db.path().join("offload.sqlite");
+        write_tree(src.path());
+        let request = OffloadRequest {
+            source: src.path().to_path_buf(),
+            destinations: vec![dest.path().to_path_buf()],
+            algorithms: vec![HashAlgorithm::XXH64],
+            write_mhl: false,
+            checkpoint_db: Some(db_path.clone()),
+            profile: VerificationProfile::Fast,
+            job_id: Some("completed-job".into()),
+            small_file_concurrency: 1,
+            report_contacts: Vec::new(),
+            notes: JobNotes::default(),
+            auto_eject: false,
+        };
+
+        let first = run_offload(&request, None, None, &|_| {}).await.unwrap();
+        assert_eq!(first.copied, 3);
+        std::fs::remove_dir_all(src.path()).unwrap();
+
+        let error = run_offload(&request, None, None, &|_| {})
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("already completed"), "{error}");
+        let conn = checkpoint::open_db(&db_path).unwrap();
+        assert_eq!(
+            checkpoint::get_job(&conn, "completed-job")
+                .unwrap()
+                .unwrap()
+                .status,
+            "completed"
+        );
+    }
+
     #[tokio::test]
     async fn test_offload_rerun_skips_verified() {
         let src = tempfile::tempdir().unwrap();
@@ -2262,6 +3246,7 @@ mod tests {
             job_id: None,
             small_file_concurrency: 1,
             report_contacts: Vec::new(),
+            notes: JobNotes::default(),
             auto_eject: false,
         };
 
@@ -2293,6 +3278,7 @@ mod tests {
                 job_id: None,
                 small_file_concurrency: 1,
                 report_contacts: Vec::new(),
+                notes: JobNotes::default(),
                 auto_eject: false,
             },
             None,
@@ -2327,6 +3313,7 @@ mod tests {
             job_id: None,
             small_file_concurrency: 8,
             report_contacts: Vec::new(),
+            notes: JobNotes::default(),
             auto_eject: false,
         };
 
@@ -2370,6 +3357,7 @@ mod tests {
             job_id: None,
             small_file_concurrency: 1,
             report_contacts: Vec::new(),
+            notes: JobNotes::default(),
             auto_eject: false,
         };
         let err = run_offload(&req, None, None, &|_| {}).await.unwrap_err();
@@ -2397,6 +3385,7 @@ mod tests {
             job_id: None,
             small_file_concurrency: 1,
             report_contacts: Vec::new(),
+            notes: JobNotes::default(),
             auto_eject: false,
         };
 
@@ -2423,6 +3412,7 @@ mod tests {
             job_id: None,
             small_file_concurrency: 1,
             report_contacts: Vec::new(),
+            notes: JobNotes::default(),
             auto_eject: false,
         };
 
@@ -2453,6 +3443,7 @@ mod tests {
             job_id: None,
             small_file_concurrency: 1,
             report_contacts: Vec::new(),
+            notes: JobNotes::default(),
             auto_eject: false,
         };
         let err = run_offload(&req, Some(&cancel), None, &|_| {})
@@ -2480,6 +3471,7 @@ mod tests {
             job_id: None,
             small_file_concurrency: 1,
             report_contacts: Vec::new(),
+            notes: JobNotes::default(),
             auto_eject: false,
         };
         run_offload(&req, None, None, &|p| {
@@ -2510,6 +3502,7 @@ mod tests {
             job_id: None,
             small_file_concurrency: 1,
             report_contacts: Vec::new(),
+            notes: JobNotes::default(),
             auto_eject: false,
         };
 
@@ -2545,6 +3538,7 @@ mod tests {
             job_id: None,
             small_file_concurrency: 1,
             report_contacts: Vec::new(),
+            notes: JobNotes::default(),
             auto_eject: false,
         };
 
@@ -2580,6 +3574,7 @@ mod tests {
             job_id: None,
             small_file_concurrency: 1,
             report_contacts: Vec::new(),
+            notes: JobNotes::default(),
             auto_eject: false,
         };
 
@@ -2621,6 +3616,7 @@ mod tests {
             job_id: None,
             small_file_concurrency: 1,
             report_contacts: Vec::new(),
+            notes: JobNotes::default(),
             auto_eject: false,
         };
 
@@ -2688,6 +3684,7 @@ mod tests {
             job_id: Some("job-resume-test".into()),
             small_file_concurrency: 1,
             report_contacts: Vec::new(),
+            notes: JobNotes::default(),
             auto_eject: false,
         };
         let cancel = AtomicBool::new(false);
@@ -2733,6 +3730,7 @@ mod tests {
             job_id: None,
             small_file_concurrency: 1,
             report_contacts: Vec::new(),
+            notes: JobNotes::default(),
             auto_eject: false,
         };
 
@@ -2768,6 +3766,7 @@ mod tests {
             job_id: None,
             small_file_concurrency: 1,
             report_contacts: Vec::new(),
+            notes: JobNotes::default(),
             auto_eject: false,
         };
 
@@ -2790,7 +3789,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn archive_max_resume_rejects_mutated_source_snapshot() {
+    async fn completed_archive_max_job_cannot_be_resumed_after_source_mutates() {
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
         let db_dir = tempfile::tempdir().unwrap();
@@ -2807,6 +3806,7 @@ mod tests {
             job_id: Some("job-replaced-source".into()),
             small_file_concurrency: 1,
             report_contacts: Vec::new(),
+            notes: JobNotes::default(),
             auto_eject: false,
         };
         let first = run_offload(&request, None, None, &|_| {}).await.unwrap();
@@ -2819,7 +3819,7 @@ mod tests {
             .await
             .unwrap_err()
             .to_string();
-        assert!(error.contains("source file snapshot changed"), "{error}");
+        assert!(error.contains("already completed"), "{error}");
     }
 
     #[tokio::test]
@@ -2863,6 +3863,7 @@ mod tests {
                 job_id: Some("job-baseline".into()),
                 small_file_concurrency: 1,
                 report_contacts: Vec::new(),
+                notes: JobNotes::default(),
                 auto_eject: false,
             },
             None,
@@ -2887,6 +3888,7 @@ mod tests {
                 job_id: Some(job_id.clone()),
                 small_file_concurrency: 1,
                 report_contacts: Vec::new(),
+                notes: JobNotes::default(),
                 auto_eject: false,
             };
             let cancel = AtomicBool::new(false);

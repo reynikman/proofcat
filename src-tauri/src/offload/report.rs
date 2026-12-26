@@ -8,7 +8,7 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
 use super::hash_engine::HashAlgorithm;
-use super::orchestrator::{DitContact, OffloadSummary, ReplicaEvidence};
+use super::orchestrator::{DitContact, JobNotes, OffloadSummary, ReplicaEvidence};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -62,7 +62,10 @@ fn hash(replica: &ReplicaEvidence, algorithm: HashAlgorithm, observed: bool) -> 
         .unwrap_or("")
 }
 
-fn html_escape(value: &str) -> String {
+/// The one HTML escaper in the workspace. The contact sheet renders untrusted
+/// media names into a page too, and a second copy of this would drift from the
+/// pair of tests below that pin it.
+pub(crate) fn html_escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -107,16 +110,39 @@ fn contact_text(contact: &DitContact) -> String {
     .join(" | ")
 }
 
+/// Operator notes as report labels, in the order a header reads them. Empty
+/// fields stay empty: an unnamed project is reported as unnamed, never guessed
+/// from the folder that happened to be copied.
+fn note_rows(notes: &JobNotes) -> Vec<(&'static str, &str)> {
+    [
+        ("Project", notes.project.as_str()),
+        ("Shoot day", notes.shoot_day.as_str()),
+        ("Reel", notes.reel.as_str()),
+        ("Operator", notes.operator.as_str()),
+        ("Note", notes.note.as_str()),
+    ]
+    .into_iter()
+    .filter(|(_, value)| !value.is_empty())
+    .collect()
+}
+
 fn render_csv(summary: &OffloadSummary) -> String {
+    // Notes are appended after the columns v2 already published, so a parser
+    // written against the older export keeps reading the same positions.
+    let include_notes = summary.evidence_schema_version >= 3;
     let mut output = String::from(
-        "evidence_schema_version,app,app_version,commit,started_at,finished_at,job_id,profile,verdict,source_volume,source_fingerprint,destination_volume,destination_fingerprint,file,file_bytes,destination,status,expected_xxh64,expected_blake3,observed_xxh64,observed_blake3,repair_attempts,contacts,mhl_paths,error\r\n",
+        "evidence_schema_version,app,app_version,commit,started_at,finished_at,job_id,profile,verdict,source_volume,source_fingerprint,destination_volume,destination_fingerprint,file,file_bytes,destination,status,expected_xxh64,expected_blake3,observed_xxh64,observed_blake3,repair_attempts,contacts,mhl_paths,error",
     );
+    if include_notes {
+        output.push_str(",project,shoot_day,reel,operator,note");
+    }
+    output.push_str("\r\n");
     for replica in &summary.replicas {
         let destination_volume = summary
             .destination_volumes
             .iter()
             .find(|volume| replica.destination.starts_with(&volume.path));
-        let fields = vec![
+        let mut fields = vec![
             summary.evidence_schema_version.to_string(),
             summary.app_name.clone(),
             summary.app_version.clone(),
@@ -157,6 +183,15 @@ fn render_csv(summary: &OffloadSummary) -> String {
             summary.mhl_paths.join(";"),
             replica.error.clone().unwrap_or_default(),
         ];
+        if include_notes {
+            fields.extend([
+                summary.notes.project.clone(),
+                summary.notes.shoot_day.clone(),
+                summary.notes.reel.clone(),
+                summary.notes.operator.clone(),
+                summary.notes.note.clone(),
+            ]);
+        }
         let rendered: Vec<String> = fields.iter().map(|value| csv_field(value)).collect();
         output.push_str(&rendered.join(","));
         output.push_str("\r\n");
@@ -209,6 +244,14 @@ fn render_text(summary: &OffloadSummary) -> String {
                 "{} | available={} | required={}\n",
                 check.destination, check.available_bytes, check.required_bytes
             ));
+        }
+        output.push('\n');
+    }
+    let notes = note_rows(&summary.notes);
+    if !notes.is_empty() {
+        output.push_str("Operator notes (supplied by the operator, not measured):\n");
+        for (label, value) in &notes {
+            output.push_str(&format!("{label}: {value}\n"));
         }
         output.push('\n');
     }
@@ -311,6 +354,11 @@ fn render_html(summary: &OffloadSummary) -> String {
         .map(|contact| format!("<li>{}</li>", html_escape(&contact_text(contact))))
         .collect::<Vec<_>>()
         .join("");
+    let notes = note_rows(&summary.notes)
+        .iter()
+        .map(|(label, value)| format!("<li><strong>{label}:</strong> {}</li>", html_escape(value)))
+        .collect::<Vec<_>>()
+        .join("");
     let preflight = summary
         .destination_preflight
         .iter()
@@ -341,7 +389,7 @@ fn render_html(summary: &OffloadSummary) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     format!(
-        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Offload {job}</title><style>body{{font:14px system-ui;margin:32px;color:#202124}}h1{{margin-bottom:4px}}.pass{{color:#087830}}.fail{{color:#b3261e}}table{{border-collapse:collapse;width:100%;margin-top:20px}}th,td{{border:1px solid #ddd;padding:7px;text-align:left;vertical-align:top}}th{{background:#f5f5f5}}code{{font-size:11px;word-break:break-all}}</style><h1>ProofCat Offload Evidence</h1><p>{app} {version} · commit <code>{commit}</code><br>Started: {started}<br>Finished: {finished}<br>Job <code>{job}</code><br>Profile: {profile:?}<br>Verdict: <strong class=\"{class}\">{verdict:?}</strong><br>Safe to format: <strong>{safe}</strong><br>Auto eject requested: {auto_eject}<br>Source volume: <code>{source_volume}</code><br>Source fingerprint: <code>{source_fingerprint}</code></p>{warning_block}<h2>DIT contacts</h2><ul>{contacts}</ul><h2>Destination preflight</h2><ul>{preflight}</ul><h2>Destination volumes</h2><ul>{destinations}</ul><h2>MHL</h2><ul>{mhl_paths}</ul><table><thead><tr><th>Status</th><th>File</th><th>Bytes</th><th>Destination</th><th>Expected XXH64</th><th>Expected BLAKE3</th><th>Observed XXH64</th><th>Observed BLAKE3</th><th>Repairs</th><th>Error</th></tr></thead><tbody>{rows}</tbody></table>{repair_block}</html>",
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Offload {job}</title><style>body{{font:14px system-ui;margin:32px;color:#202124}}h1{{margin-bottom:4px}}.pass{{color:#087830}}.fail{{color:#b3261e}}table{{border-collapse:collapse;width:100%;margin-top:20px}}th,td{{border:1px solid #ddd;padding:7px;text-align:left;vertical-align:top}}th{{background:#f5f5f5}}code{{font-size:11px;word-break:break-all}}</style><h1>ProofCat Offload Evidence</h1><p>{app} {version} · commit <code>{commit}</code><br>Started: {started}<br>Finished: {finished}<br>Job <code>{job}</code><br>Profile: {profile:?}<br>Verdict: <strong class=\"{class}\">{verdict:?}</strong><br>Safe to format: <strong>{safe}</strong><br>Auto eject requested: {auto_eject}<br>Source volume: <code>{source_volume}</code><br>Source fingerprint: <code>{source_fingerprint}</code></p>{warning_block}{notes_block}<h2>DIT contacts</h2><ul>{contacts}</ul><h2>Destination preflight</h2><ul>{preflight}</ul><h2>Destination volumes</h2><ul>{destinations}</ul><h2>MHL</h2><ul>{mhl_paths}</ul><table><thead><tr><th>Status</th><th>File</th><th>Bytes</th><th>Destination</th><th>Expected XXH64</th><th>Expected BLAKE3</th><th>Observed XXH64</th><th>Observed BLAKE3</th><th>Repairs</th><th>Error</th></tr></thead><tbody>{rows}</tbody></table>{repair_block}</html>",
         app = html_escape(&summary.app_name),
         version = html_escape(&summary.app_version),
         commit = html_escape(&summary.commit),
@@ -364,6 +412,13 @@ fn render_html(summary: &OffloadSummary) -> String {
         } else {
             format!("<h2>Warnings</h2><ul>{warnings}</ul>")
         },
+        // Labelled as operator-supplied so a reader never mistakes a typed reel
+        // for something the copy engine read off the card.
+        notes_block = if notes.is_empty() {
+            String::new()
+        } else {
+            format!("<h2>Operator notes</h2><p>Supplied by the operator; not measured by ProofCat.</p><ul>{notes}</ul>")
+        },
         repair_block = if repairs.is_empty() {
             String::new()
         } else {
@@ -373,13 +428,15 @@ fn render_html(summary: &OffloadSummary) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::offload::orchestrator::{OffloadVerdict, VerificationProfile};
 
-    fn sample() -> OffloadSummary {
+    /// Shared by the support-bundle tests, which assert that a bundle embeds
+    /// exactly this canonical evidence without rewriting it.
+    pub(crate) fn sample() -> OffloadSummary {
         OffloadSummary {
-            evidence_schema_version: 2,
+            evidence_schema_version: 3,
             app_name: "ProofCat".into(),
             app_version: "0.2.4".into(),
             commit: "test".into(),
@@ -438,10 +495,17 @@ mod tests {
                 available_bytes: 5,
             }],
             report_contacts: vec![crate::offload::orchestrator::DitContact {
-                name: "Nikolay".into(),
+                name: "Alice".into(),
                 role: "DIT".into(),
                 contact: "dit@example.test".into(),
             }],
+            notes: JobNotes {
+                project: "Night <Shift>".into(),
+                shoot_day: "Day 4".into(),
+                reel: "A001".into(),
+                operator: "Alice".into(),
+                note: "Second card, first one is still in the reader".into(),
+            },
             auto_eject_requested: false,
         }
     }
@@ -451,13 +515,83 @@ mod tests {
         let csv = render(&sample(), ReportFormat::Csv).unwrap();
         assert!(csv.contains("\"A,<clip>.mov\""));
         assert!(csv.contains(",3,"));
-        assert!(csv.contains("Nikolay | DIT | dit@example.test"));
+        assert!(csv.contains("Alice | DIT | dit@example.test"));
     }
 
     #[test]
     fn csv_neutralizes_spreadsheet_formulas_from_media_paths() {
         assert_eq!(csv_field("=cmd|' /C calc'!A0"), "'=cmd|' /C calc'!A0");
         assert_eq!(csv_field("+SUM(1,2)"), "\"'+SUM(1,2)\"");
+    }
+
+    /// Operator text is untrusted in exactly the way media paths are: it must
+    /// not be able to open a column, a row or a tag it did not type.
+    #[test]
+    fn operator_notes_travel_in_every_export_without_escaping_out_of_it() {
+        let mut summary = sample();
+        summary.notes.note = "Reel \"A\", second unit\nline two".into();
+
+        let json: serde_json::Value =
+            serde_json::from_str(&render(&summary, ReportFormat::Json).unwrap()).unwrap();
+        assert_eq!(json["notes"]["reel"], "A001");
+        assert_eq!(json["notes"]["shootDay"], "Day 4");
+
+        let csv = render(&summary, ReportFormat::Csv).unwrap();
+        assert!(csv.trim_end().ends_with(
+            ",Night <Shift>,Day 4,A001,Alice,\"Reel \"\"A\"\", second unit\nline two\""
+        ));
+        assert_eq!(csv.lines().next().unwrap().matches(',').count(), 29);
+
+        let txt = render(&summary, ReportFormat::Txt).unwrap();
+        assert!(txt.contains("Reel: A001"));
+        assert!(txt.contains("supplied by the operator, not measured"));
+
+        let html = render(&summary, ReportFormat::Html).unwrap();
+        assert!(html.contains("Night &lt;Shift&gt;"));
+        assert!(!html.contains("Night <Shift>"));
+    }
+
+    /// A job nobody labelled reports nothing rather than an empty header.
+    #[test]
+    fn an_unlabelled_job_prints_no_notes_section() {
+        let mut summary = sample();
+        summary.notes = JobNotes::default();
+        let txt = render(&summary, ReportFormat::Txt).unwrap();
+        assert!(!txt.contains("Operator notes"));
+        let html = render(&summary, ReportFormat::Html).unwrap();
+        assert!(!html.contains("Operator notes"));
+        // The five note columns still exist and are simply empty, so a parser
+        // never has to guess how wide a row of this export is.
+        let csv = render(&summary, ReportFormat::Csv).unwrap();
+        assert!(csv.trim_end().ends_with(",,,,,"));
+        assert!(!csv.contains("Night"));
+    }
+
+    #[test]
+    fn legacy_evidence_keeps_the_legacy_csv_shape() {
+        let mut summary = sample();
+        summary.evidence_schema_version = 2;
+        summary.notes = JobNotes::default();
+
+        let csv = render(&summary, ReportFormat::Csv).unwrap();
+        let mut lines = csv.lines();
+        assert_eq!(lines.next().unwrap().matches(',').count(), 24);
+        let row = lines.next().unwrap();
+        let mut fields = 1;
+        let mut quoted = false;
+        let mut chars = row.chars().peekable();
+        while let Some(character) = chars.next() {
+            match character {
+                '"' if quoted && chars.peek() == Some(&'"') => {
+                    chars.next();
+                }
+                '"' => quoted = !quoted,
+                ',' if !quoted => fields += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(fields, 25);
+        assert!(!csv.contains("project,shoot_day,reel,operator,note"));
     }
 
     #[test]

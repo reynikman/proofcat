@@ -80,8 +80,67 @@ const I18N = {
     // offload
     offloadOpen: "Copy with verification…", offloadClose: "← Back",
     offloadTitle: "Copy with verification",
+    offHistory: "History", offHistoryTitle: "Offload history", offHistoryBack: "← History",
+    offHistoryEmpty: "No offloads have been recorded on this computer yet.",
+    offHistoryFiles: "files", offHistoryDests: "destinations", offHistoryUnfinished: "Unfinished",
+    offHistoryResume: "Resume", offHistoryForget: "Forget",
+    offHistoryForgetConfirm: "Forget this job? Reports and MHL manifests already written to the destinations are kept.",
+    offHistoryNoResult: "This job has no saved result. Resume it to finish, or forget it.",
+    offHistoryError: "Could not read the job history.",
     offSource: "Source", offPick: "Choose source…", offChange: "Change…",
+    offHealth: "Source health", offHealthHint: "Read-only check. It never authorizes formatting and never blocks a copy.",
+    offHealthRecheck: "Re-check", offHealthChecking: "Checking the source…", offHealthError: "Could not read source health.",
+    offHealthReady: "Ready", offHealthAttention: "Needs attention", offHealthAtRisk: "At risk",
+    offHealthFs: "Filesystem", offHealthMount: "Mount point", offHealthSmart: "SMART", offHealthVolume: "Volume health", offHealthWrite: "Write protection", offHealthYes: "Read-only", offHealthNo: "Writable", offHealthUnknown: "Unknown", offHealthLast: "Last offload",
+    offSmartVerified: "Verified", offSmartWarning: "Warning", offSmartFailing: "Failing",
+    offSmartNotSupported: "Not supported by this device", offSmartUnavailable: "Not reported by this reader",
+    offHealthReadOnly: "The source is write-protected. Nothing can change it during the offload.",
+    offHealthSmartFailing: "The device reports a failing health status. Copy it now and stop reusing it.",
+    offHealthSmartWarning: "The device reports a degraded health status. Copy it now and check it separately.",
+    offHealthNotPhysical: "This source could not be proven to be a physical device (disk image or share).",
+    offHealthNetwork: "The source is a network volume. Reading it back is slower and less trustworthy than local media.",
+    offHealthLastFailed: "The last offload from this source did not finish cleanly.",
     offDests: "Destinations", offAddDest: "Add destination…",
+    offPlan: "Incremental plan",
+    offPlanHint: "A forecast read from the ASC MHL chain of each destination. The copy still verifies every file by hash and skips only identical content.",
+    offPlanCheck: "Preview what would be copied",
+    offPlanRecheck: "Refresh",
+    offPlanChecking: "Reading the source and the archive chains…",
+    offPlanError: "The plan could not be built",
+    offPlanNoArchive: "No ASC MHL chain here yet, so there is nothing to compare against and every file counts as new.",
+    offPlanGenerations: "Generations",
+    offPlanNew: "New",
+    offPlanChanged: "Changed",
+    offPlanArchived: "Matched by manifest",
+    offPlanMissing: "Only in the archive",
+    offPlanToCopy: "Expected to copy",
+    offPlanLastJob: "Last job here",
+    offPlanMore: "more",
+    offChain: "Archive history",
+    offChainOpen: "Read an archive's history…",
+    offChainHint: "Read from the ASC MHL chain only: it shows what each generation recorded, not that those bytes are still on the disk. Verification is what answers that.",
+    offSheet: "Contact sheet", offSheetHint: "Builds a page of frames so a person can recognize what is on this media. It is not an image check and never authorizes formatting.",
+    offSheetBuild: "Build contact sheet", offSheetRebuild: "Build again", offSheetOpen: "Open page", offSheetBuilding: "Decoding frames…", offSheetError: "Could not build the contact sheet.",
+    offSheetClips: "Clips", offSheetFiles: "files", offSheetRendered: "Frames shown", offSheetNoDecoder: "No decoder", offSheetNoFrame: "No frame", offSheetTimedOut: "Stopped at deadline", offSheetSkipped: "Skipped",
+    offSheetTruncated: "The page lists the clips that could not be shown first and stops at its display limit. The counters cover every clip.",
+    offSheetTyped: "A frame is a picture of one decode. It does not show that a copy matches its source, and only a verified offload decides what is safe to format.",
+    offChainLoading: "Reading the chain…",
+    offChainError: "The archive history could not be read",
+    offChainGeneration: "Generation",
+    offChainRecorded: "Recorded",
+    offChainAdded: "Added",
+    offChainChanged: "Changed",
+    offChainUnchanged: "Re-attested",
+    offChainNotComparable: "Not comparable",
+    offChainNotRecorded: "Not covered here",
+    offChainPaths: "Paths in the chain",
+    offChainChangedPaths: "Recorded differently later",
+    offChainMore: "more",
+    offNotes: "Project and notes (optional)",
+    offNotesHint: "Saved with this job's evidence and every export. ProofCat records what you type; it never checks it against the card.",
+    offNotesProject: "Project", offNotesDay: "Shoot day", offNotesReel: "Reel",
+    offNotesOperator: "Operator", offNotesFree: "Note",
+    offNotesTyped: "Typed by the operator, not measured",
     offProfile: "Verification mode",
     amName: "Verified", amTag: "independent readback", amDesc: "Reads every destination back from disk. Required before a card can be marked safe to format.",
     fastName: "Fast", fastTag: "one-pass copy", fastDesc: "Makes a durable copy in one pass. It never marks a card safe to format.",
@@ -106,7 +165,10 @@ const I18N = {
     offVerifyCancelled: "MHL verification cancelled", offVerifyCancelledByUser: "Verification cancelled by user.",
     offWarnSameVolume: "Destination {destination} is on the same physical volume as the source.", offWarnOnlyOneIndependent: "Only one independently verified destination exists; do not format the source media.", offWarnDestinationsSameVolume: "ArchiveMax destinations are on the same physical volume ({volume}); they do not count as independent backups.",
     offConditions: "Formatting conditions", offTechnicalDetails: "Technical details", offExport: "Save report", offWarnings: "Warnings",
-    offContacts: "DIT contacts (optional)", offContactsHint: "One contact per line: Name | role | phone or email. Saved locally and included in this job's evidence.",
+    offSupport: "Support bundle",
+    offSupportHint: "One JSON file without media or canonical evidence. Paths, contacts, notes, fingerprints, errors and diagnostic logs are redacted before sharing.",
+    offSupportSaved: "Saved:",
+    offContacts: "DIT contacts (optional)", offContactsPlaceholder: "Name | role | phone or email", offContactsHint: "One contact per line: Name | role | phone or email. Saved locally and included in this job's evidence.",
     offNotifyDone: "Notify when the offload finishes",
     offCherryPickWarning: "Choose the full original card or shoot folder. Individual-file selections are not supported; mixed loose selections require review before formatting.",
     offFailTitle: "OFFLOAD INCOMPLETE — some files failed. Do NOT format the card",
@@ -120,6 +182,8 @@ const I18N = {
     offReplicas: "verified replicas",
     offSafeActionTitle: "Two verified replicas exist",
     offSafeActionBody: "Formatting the source card is safe. Erase it in the camera or Disk Utility — ProofCat never touches the card itself.",
+    offHistSafeNote: "Historical snapshot from job completion — re-verify current destinations before formatting any card.",
+    offReverifyUnsafeNote: "Re-verification failed or did not complete. Do NOT format the source card — keep the original media intact until both copies verify cleanly.",
     offNotSafeNote: "Do not format. Keep the source card until two independent replicas are verified.",
     // mode
     modeSimple: "Simple", modeDit: "DIT",
@@ -216,8 +280,67 @@ const I18N = {
     // offload
     offloadOpen: "Копия с проверкой", offloadClose: "← Назад",
     offloadTitle: "Копирование с проверкой",
+    offHistory: "История", offHistoryTitle: "История копирований", offHistoryBack: "← История",
+    offHistoryEmpty: "На этом компьютере ещё не было копирований.",
+    offHistoryFiles: "файлов", offHistoryDests: "приёмников", offHistoryUnfinished: "Не завершено",
+    offHistoryResume: "Продолжить", offHistoryForget: "Забыть",
+    offHistoryForgetConfirm: "Забыть эту задачу? Отчёты и MHL-манифесты, уже записанные на приёмники, останутся на месте.",
+    offHistoryNoResult: "У задачи нет сохранённого результата. Продолжите её или забудьте.",
+    offHistoryError: "Не удалось прочитать историю задач.",
     offSource: "Источник", offPick: "Выбрать источник…", offChange: "Изменить…",
+    offHealth: "Состояние источника", offHealthHint: "Проверка только на чтение. Она не разрешает форматирование и не блокирует копирование.",
+    offHealthRecheck: "Проверить снова", offHealthChecking: "Проверяем источник…", offHealthError: "Не удалось проверить состояние источника.",
+    offHealthReady: "Готов", offHealthAttention: "Нужно внимание", offHealthAtRisk: "Есть риск",
+    offHealthFs: "Файловая система", offHealthMount: "Точка монтирования", offHealthSmart: "SMART", offHealthVolume: "Состояние тома", offHealthWrite: "Защита от записи", offHealthYes: "Только чтение", offHealthNo: "Доступна запись", offHealthUnknown: "Неизвестно", offHealthLast: "Прошлый слив",
+    offSmartVerified: "Проверен", offSmartWarning: "Предупреждение", offSmartFailing: "Отказывает",
+    offSmartNotSupported: "Устройство не поддерживает", offSmartUnavailable: "Ридер не передаёт",
+    offHealthReadOnly: "Источник защищён от записи. Во время слива его ничто не изменит.",
+    offHealthSmartFailing: "Устройство сообщает об отказе. Скопируйте данные сейчас и не используйте его дальше.",
+    offHealthSmartWarning: "Устройство сообщает об ухудшении состояния. Скопируйте данные сейчас и проверьте его отдельно.",
+    offHealthNotPhysical: "Не удалось доказать, что источник — физическое устройство (образ диска или сетевой ресурс).",
+    offHealthNetwork: "Источник — сетевой том. Перечитка с него медленнее и менее надёжна, чем с локального носителя.",
+    offHealthLastFailed: "Прошлый слив с этого источника завершился не чисто.",
     offDests: "Назначения", offAddDest: "Добавить назначение…",
+    offPlan: "Инкрементальный план",
+    offPlanHint: "Прогноз по цепочке ASC MHL каждого назначения. Копирование всё равно сверяет каждый файл по хешу и пропускает только идентичное содержимое.",
+    offPlanCheck: "Показать, что будет скопировано",
+    offPlanRecheck: "Обновить",
+    offPlanChecking: "Читаем источник и цепочки архива…",
+    offPlanError: "План построить не удалось",
+    offPlanNoArchive: "Цепочки ASC MHL здесь пока нет — сравнивать не с чем, поэтому все файлы считаются новыми.",
+    offPlanGenerations: "Поколений",
+    offPlanNew: "Новые",
+    offPlanChanged: "Изменились",
+    offPlanArchived: "Совпадает по манифесту",
+    offPlanMissing: "Только в архиве",
+    offPlanToCopy: "Ожидается к копированию",
+    offPlanLastJob: "Последняя задача сюда",
+    offPlanMore: "ещё",
+    offChain: "История архива",
+    offChainOpen: "Посмотреть историю архива…",
+    offChainHint: "Читается только цепочка ASC MHL: она показывает, что записало каждое поколение, а не то, что эти байты всё ещё на диске. На это отвечает проверка.",
+    offSheet: "Контактный лист", offSheetHint: "Собирает страницу кадров, чтобы человек мог опознать материал. Это не проверка изображения и не разрешение на форматирование.",
+    offSheetBuild: "Собрать лист", offSheetRebuild: "Собрать заново", offSheetOpen: "Открыть страницу", offSheetBuilding: "Декодируем кадры…", offSheetError: "Не удалось собрать контактный лист.",
+    offSheetClips: "Клипы", offSheetFiles: "файлов", offSheetRendered: "Показано кадров", offSheetNoDecoder: "Нет декодера", offSheetNoFrame: "Без кадра", offSheetTimedOut: "Остановлено по времени", offSheetSkipped: "Пропущено",
+    offSheetTruncated: "Страница показывает сначала то, что не удалось показать, и обрывается на пределе вывода. Счётчики учитывают все клипы.",
+    offSheetTyped: "Кадр — это картинка одного декодирования. Он не доказывает, что копия совпадает с источником, и решает только проверенный слив.",
+    offChainLoading: "Читаем цепочку…",
+    offChainError: "Не удалось прочитать историю архива",
+    offChainGeneration: "Поколение",
+    offChainRecorded: "Записано",
+    offChainAdded: "Добавлено",
+    offChainChanged: "Изменилось",
+    offChainUnchanged: "Подтверждено заново",
+    offChainNotComparable: "Нечего сравнить",
+    offChainNotRecorded: "Не охвачено здесь",
+    offChainPaths: "Путей в цепочке",
+    offChainChangedPaths: "Позже записано иначе",
+    offChainMore: "ещё",
+    offNotes: "Проект и заметки (необязательно)",
+    offNotesHint: "Сохраняются в уликах задания и во всех выгрузках. ProofCat записывает то, что вы ввели, и не сверяет это с картой.",
+    offNotesProject: "Проект", offNotesDay: "Съёмочный день", offNotesReel: "Ролик",
+    offNotesOperator: "Оператор", offNotesFree: "Заметка",
+    offNotesTyped: "Введено оператором, не измерено",
     offProfile: "Режим проверки",
     amName: "Проверенная копия", amTag: "независимая перечитка", amDesc: "Перечитывает каждое назначение с диска. Нужна, прежде чем карту можно будет форматировать.",
     fastName: "Быстрая копия", fastTag: "копирование в один проход", fastDesc: "Создаёт надёжную копию в один проход. Никогда не разрешает форматировать карту.",
@@ -242,7 +365,10 @@ const I18N = {
     offVerifyCancelled: "Проверка MHL отменена", offVerifyCancelledByUser: "Проверка отменена пользователем.",
     offWarnSameVolume: "Назначение {destination} находится на том же физическом диске, что и источник.", offWarnOnlyOneIndependent: "Есть только одно независимо проверенное назначение; исходный носитель нельзя форматировать.", offWarnDestinationsSameVolume: "Назначения ArchiveMax находятся на одном физическом диске ({volume}); они не считаются независимыми копиями.",
     offConditions: "Условия для форматирования", offTechnicalDetails: "Технические детали", offExport: "Сохранить отчёт", offWarnings: "Предупреждения",
-    offContacts: "Контакты DIT (необязательно)", offContactsHint: "По одному в строке: имя | роль | телефон или email. Сохраняются локально и входят в evidence этого job.",
+    offSupport: "Пакет для поддержки",
+    offSupportHint: "Один JSON без медиа и canonical evidence. Пути, контакты, заметки, fingerprints, ошибки и диагностические логи редактируются перед отправкой.",
+    offSupportSaved: "Сохранено:",
+    offContacts: "Контакты DIT (необязательно)", offContactsPlaceholder: "Имя | роль | телефон или email", offContactsHint: "По одному в строке: имя | роль | телефон или email. Сохраняются локально и входят в evidence этого job.",
     offNotifyDone: "Уведомить, когда копирование завершится",
     offCherryPickWarning: "Выбирай всю исходную карту или папку съёмки. Отдельные файлы не поддерживаются; смешанный выбор требует проверки до форматирования.",
     offFailTitle: "КОПИРОВАНИЕ НЕ ЗАВЕРШЕНО — есть ошибки. Карту НЕ форматировать",
@@ -256,6 +382,8 @@ const I18N = {
     offReplicas: "проверенных копий",
     offSafeActionTitle: "Есть две проверенные копии",
     offSafeActionBody: "Форматировать исходную карту безопасно. Стирай её в камере или Дисковой утилите — ProofCat сам карту не трогает.",
+    offHistSafeNote: "Исторический снимок на момент завершения задачи — перед форматированием карты повторно проверь текущие назначения.",
+    offReverifyUnsafeNote: "Повторная проверка не пройдена или прервана. НЕ форматируй исходную карту — держи оригинал, пока обе копии не подтвердятся заново.",
     offNotSafeNote: "Не форматируй. Держи исходную карту, пока не проверены две независимые копии.",
     // режим
     modeSimple: "Простой", modeDit: "DIT",
@@ -352,8 +480,67 @@ const I18N = {
     // offload
     offloadOpen: "拷卡…", offloadClose: "← 返回",
     offloadTitle: "拷贝",
+    offHistory: "历史", offHistoryTitle: "拷卡历史", offHistoryBack: "← 历史",
+    offHistoryEmpty: "本机尚无拷卡记录。",
+    offHistoryFiles: "个文件", offHistoryDests: "个目标盘", offHistoryUnfinished: "未完成",
+    offHistoryResume: "继续", offHistoryForget: "删除记录",
+    offHistoryForgetConfirm: "删除这条任务记录？已写入目标盘的报告和 MHL 清单不会被删除。",
+    offHistoryNoResult: "该任务没有已保存的结果。请继续执行或删除记录。",
+    offHistoryError: "无法读取任务历史。",
     offSource: "源", offPick: "选择源…", offChange: "更改…",
+    offHealth: "源盘状态", offHealthHint: "只读检查。它不会授权格式化，也不会阻止复制。",
+    offHealthRecheck: "重新检查", offHealthChecking: "正在检查源盘…", offHealthError: "无法读取源盘状态。",
+    offHealthReady: "就绪", offHealthAttention: "需要注意", offHealthAtRisk: "存在风险",
+    offHealthFs: "文件系统", offHealthMount: "挂载点", offHealthSmart: "SMART", offHealthVolume: "卷健康状态", offHealthWrite: "写保护", offHealthYes: "只读", offHealthNo: "可写", offHealthUnknown: "未知", offHealthLast: "上次复制",
+    offSmartVerified: "已验证", offSmartWarning: "警告", offSmartFailing: "即将故障",
+    offSmartNotSupported: "该设备不支持", offSmartUnavailable: "读卡器未传递",
+    offHealthReadOnly: "源盘已写保护。复制期间没有任何东西能改动它。",
+    offHealthSmartFailing: "设备报告健康状态即将故障。请立即复制，并停止继续使用它。",
+    offHealthSmartWarning: "设备报告健康状态下降。请立即复制，并单独检查该设备。",
+    offHealthNotPhysical: "无法证明该源是物理设备（磁盘映像或网络共享）。",
+    offHealthNetwork: "源是网络卷。回读速度更慢，可信度低于本地介质。",
+    offHealthLastFailed: "上一次从该源的复制没有干净地完成。",
     offDests: "目标", offAddDest: "添加目标…",
+    offPlan: "增量计划",
+    offPlanHint: "根据每个目标的 ASC MHL 链得出的预测。复制仍会按哈希校验每个文件，只跳过内容完全相同的文件。",
+    offPlanCheck: "预览将要复制的内容",
+    offPlanRecheck: "刷新",
+    offPlanChecking: "正在读取源和归档链…",
+    offPlanError: "无法生成计划",
+    offPlanNoArchive: "此处尚无 ASC MHL 链，没有可比对的依据，因此所有文件都算作新文件。",
+    offPlanGenerations: "代数",
+    offPlanNew: "新增",
+    offPlanChanged: "已更改",
+    offPlanArchived: "与清单匹配",
+    offPlanMissing: "仅存在于归档",
+    offPlanToCopy: "预计复制",
+    offPlanLastJob: "此目标的上一次任务",
+    offPlanMore: "更多",
+    offChain: "归档历史",
+    offChainOpen: "查看归档历史…",
+    offChainHint: "仅读取 ASC MHL 链：它显示每一代记录了什么，并不能证明这些字节仍在磁盘上。那要由校验来回答。",
+    offSheet: "接触印样", offSheetHint: "生成一页画面，便于人工辨认该介质上的素材。它不是画质检查，也不授权格式化。",
+    offSheetBuild: "生成接触印样", offSheetRebuild: "重新生成", offSheetOpen: "打开页面", offSheetBuilding: "正在解码画面…", offSheetError: "无法生成接触印样。",
+    offSheetClips: "片段", offSheetFiles: "个文件", offSheetRendered: "已显示画面", offSheetNoDecoder: "无解码器", offSheetNoFrame: "无画面", offSheetTimedOut: "超时停止", offSheetSkipped: "已跳过",
+    offSheetTruncated: "页面先列出无法显示的片段，并在显示上限处停止。计数涵盖全部片段。",
+    offSheetTyped: "画面只是一次解码的图像。它不能证明副本与源一致，只有通过校验的复制才能决定是否可以格式化。",
+    offChainLoading: "正在读取链…",
+    offChainError: "无法读取归档历史",
+    offChainGeneration: "代次",
+    offChainRecorded: "已记录",
+    offChainAdded: "新增",
+    offChainChanged: "已变化",
+    offChainUnchanged: "再次确认",
+    offChainNotComparable: "无法比较",
+    offChainNotRecorded: "本代未覆盖",
+    offChainPaths: "链中的路径",
+    offChainChangedPaths: "后续记录不同",
+    offChainMore: "更多",
+    offNotes: "项目与备注（可选）",
+    offNotesHint: "随本任务的证据和所有导出一起保存。ProofCat 只记录你输入的内容，不会与存储卡核对。",
+    offNotesProject: "项目", offNotesDay: "拍摄日", offNotesReel: "卷号",
+    offNotesOperator: "操作员", offNotesFree: "备注",
+    offNotesTyped: "由操作员填写，非测量结果",
     offProfile: "验证模式",
     amName: "已验证", amTag: "独立回读", amDesc: "从磁盘重新读取每个目标。存储卡获得可格式化状态前必须使用此模式。",
     fastName: "快速", fastTag: "单次复制", fastDesc: "一次完成持久复制。它永远不会允许格式化存储卡。",
@@ -378,7 +565,10 @@ const I18N = {
     offVerifyCancelled: "MHL 验证已取消", offVerifyCancelledByUser: "验证已由用户取消。",
     offWarnSameVolume: "目标 {destination} 与源位于同一物理磁盘上。", offWarnOnlyOneIndependent: "只有一个经过独立验证的目标；请勿格式化源介质。", offWarnDestinationsSameVolume: "ArchiveMax 目标位于同一物理磁盘上（{volume}）；它们不算独立备份。",
     offConditions: "格式化条件", offTechnicalDetails: "技术详情", offExport: "保存报告", offWarnings: "警告",
-    offContacts: "DIT 联系人（可选）", offContactsHint: "每行一位：姓名 | 角色 | 电话或邮箱。保存在本机并写入此任务的证据。",
+    offSupport: "支持包",
+    offSupportHint: "一个不含媒体和规范证据的 JSON 文件。路径、联系人、备注、指纹、错误和诊断日志会在分享前脱敏。",
+    offSupportSaved: "已保存：",
+    offContacts: "DIT 联系人（可选）", offContactsPlaceholder: "姓名 | 角色 | 电话或邮箱", offContactsHint: "每行一位：姓名 | 角色 | 电话或邮箱。保存在本机并写入此任务的证据。",
     offNotifyDone: "拷贝完成时通知我",
     offCherryPickWarning: "请选择完整的原始存储卡或拍摄文件夹。不支持选择单个文件；混合的零散选择需在格式化前人工复核。",
     offFailTitle: "拷贝未完成 — 部分文件失败，请勿格式化存储卡",
@@ -392,6 +582,8 @@ const I18N = {
     offReplicas: "个已校验副本",
     offSafeActionTitle: "已存在两个已校验副本",
     offSafeActionBody: "可以安全地格式化源存储卡了。请在相机或磁盘工具中清除它 — ProofCat 本身从不接触存储卡。",
+    offHistSafeNote: "这是任务完成时的历史快照 — 格式化任何存储卡前请重新校验当前目标。",
+    offReverifyUnsafeNote: "重新校验未通过或已中断。请勿格式化源存储卡 — 保留原始介质直至两份副本重新校验通过。",
     offNotSafeNote: "请勿格式化。在两个独立副本通过校验之前，请保留源存储卡。",
     // mode
     modeSimple: "简易", modeDit: "DIT",
@@ -488,8 +680,67 @@ const I18N = {
     // offload
     offloadOpen: "カードを取り込む…", offloadClose: "← 戻る",
     offloadTitle: "取り込み",
+    offHistory: "履歴", offHistoryTitle: "取り込み履歴", offHistoryBack: "← 履歴",
+    offHistoryEmpty: "このコンピューターにはまだ取り込みの記録がありません。",
+    offHistoryFiles: "ファイル", offHistoryDests: "個の書き込み先", offHistoryUnfinished: "未完了",
+    offHistoryResume: "再開", offHistoryForget: "記録を削除",
+    offHistoryForgetConfirm: "このジョブの記録を削除しますか？書き込み先に保存済みのレポートと MHL マニフェストは削除されません。",
+    offHistoryNoResult: "このジョブには保存された結果がありません。再開するか、記録を削除してください。",
+    offHistoryError: "ジョブ履歴を読み取れませんでした。",
     offSource: "コピー元", offPick: "コピー元を選択…", offChange: "変更…",
+    offHealth: "コピー元の状態", offHealthHint: "読み取りのみの確認です。フォーマットを許可することも、コピーを止めることもありません。",
+    offHealthRecheck: "再確認", offHealthChecking: "コピー元を確認中…", offHealthError: "コピー元の状態を読み取れませんでした。",
+    offHealthReady: "準備完了", offHealthAttention: "要注意", offHealthAtRisk: "リスクあり",
+    offHealthFs: "ファイルシステム", offHealthMount: "マウントポイント", offHealthSmart: "SMART", offHealthVolume: "ボリュームの状態", offHealthWrite: "書き込み保護", offHealthYes: "読み取り専用", offHealthNo: "書き込み可能", offHealthUnknown: "不明", offHealthLast: "前回のコピー",
+    offSmartVerified: "検証済み", offSmartWarning: "警告", offSmartFailing: "故障の兆候",
+    offSmartNotSupported: "このデバイスは非対応", offSmartUnavailable: "このリーダーは通知しません",
+    offHealthReadOnly: "コピー元は書き込み保護されています。コピー中に変更されることはありません。",
+    offHealthSmartFailing: "デバイスが故障の兆候を報告しています。今すぐコピーし、以後は使用しないでください。",
+    offHealthSmartWarning: "デバイスが状態の低下を報告しています。今すぐコピーし、別途点検してください。",
+    offHealthNotPhysical: "このコピー元が物理デバイスであることを確認できませんでした（ディスクイメージまたは共有）。",
+    offHealthNetwork: "コピー元はネットワークボリュームです。読み戻しはローカル媒体より遅く、信頼性も劣ります。",
+    offHealthLastFailed: "このコピー元からの前回のコピーは正常に完了しませんでした。",
     offDests: "コピー先", offAddDest: "コピー先を追加…",
+    offPlan: "増分プラン",
+    offPlanHint: "各コピー先の ASC MHL チェーンから読み取った予測です。コピー時には引き続き全ファイルをハッシュで検証し、内容が同一のものだけをスキップします。",
+    offPlanCheck: "コピーされる内容を確認",
+    offPlanRecheck: "更新",
+    offPlanChecking: "コピー元とアーカイブのチェーンを読み取り中…",
+    offPlanError: "プランを作成できませんでした",
+    offPlanNoArchive: "ここにはまだ ASC MHL チェーンがないため比較対象がなく、すべてのファイルが新規として扱われます。",
+    offPlanGenerations: "世代数",
+    offPlanNew: "新規",
+    offPlanChanged: "変更あり",
+    offPlanArchived: "マニフェスト一致",
+    offPlanMissing: "アーカイブのみ",
+    offPlanToCopy: "コピー予定",
+    offPlanLastJob: "このコピー先での前回のジョブ",
+    offPlanMore: "他",
+    offChain: "アーカイブ履歴",
+    offChainOpen: "アーカイブの履歴を見る…",
+    offChainHint: "ASC MHL チェーンのみを読み取ります。各世代が何を記録したかを示すもので、そのバイトが今もディスク上にある証明ではありません。それに答えるのは検証です。",
+    offSheet: "コンタクトシート", offSheetHint: "この媒体に何が入っているかを人が見分けられるよう、フレームのページを作成します。画質チェックではなく、フォーマットを許可するものでもありません。",
+    offSheetBuild: "コンタクトシートを作成", offSheetRebuild: "再作成", offSheetOpen: "ページを開く", offSheetBuilding: "フレームをデコード中…", offSheetError: "コンタクトシートを作成できませんでした。",
+    offSheetClips: "クリップ", offSheetFiles: "ファイル", offSheetRendered: "表示したフレーム", offSheetNoDecoder: "デコーダーなし", offSheetNoFrame: "フレームなし", offSheetTimedOut: "時間切れで停止", offSheetSkipped: "スキップ",
+    offSheetTruncated: "表示できなかったクリップを先に並べ、表示上限で打ち切ります。カウントは全クリップを対象とします。",
+    offSheetTyped: "フレームは一度のデコードの絵にすぎません。コピーが元と一致する証明にはならず、フォーマットの可否は検証済みのオフロードだけが決めます。",
+    offChainLoading: "チェーンを読み取り中…",
+    offChainError: "アーカイブ履歴を読み取れませんでした",
+    offChainGeneration: "世代",
+    offChainRecorded: "記録",
+    offChainAdded: "追加",
+    offChainChanged: "変化",
+    offChainUnchanged: "再確認",
+    offChainNotComparable: "比較不可",
+    offChainNotRecorded: "この世代では未対象",
+    offChainPaths: "チェーン内のパス",
+    offChainChangedPaths: "後の世代で別の記録",
+    offChainMore: "他",
+    offNotes: "プロジェクトとメモ（任意）",
+    offNotesHint: "このジョブの証跡とすべての書き出しに保存されます。ProofCat は入力内容を記録するだけで、カードと照合はしません。",
+    offNotesProject: "プロジェクト", offNotesDay: "撮影日", offNotesReel: "リール",
+    offNotesOperator: "オペレーター", offNotesFree: "メモ",
+    offNotesTyped: "オペレーターの入力であり計測値ではありません",
     offProfile: "検証モード",
     amName: "検証済み", amTag: "独立した読み戻し", amDesc: "各コピー先をディスクから読み直します。カードをフォーマット可能にするにはこのモードが必要です。",
     fastName: "高速", fastTag: "1 回のコピー", fastDesc: "耐久性のあるコピーを 1 回で作成します。カードのフォーマットを許可しません。",
@@ -514,7 +765,10 @@ const I18N = {
     offVerifyCancelled: "MHL 検証をキャンセルしました", offVerifyCancelledByUser: "ユーザーが検証をキャンセルしました。",
     offWarnSameVolume: "コピー先 {destination} はコピー元と同じ物理ボリューム上にあります。", offWarnOnlyOneIndependent: "独立して検証済みのコピー先が 1 つしかありません。コピー元メディアをフォーマットしないでください。", offWarnDestinationsSameVolume: "ArchiveMax のコピー先は同じ物理ボリューム上にあります（{volume}）。独立したバックアップとしては扱われません。",
     offConditions: "フォーマットの条件", offTechnicalDetails: "技術詳細", offExport: "レポートを保存", offWarnings: "警告",
-    offContacts: "DIT 連絡先（任意）", offContactsHint: "1行につき1件：名前 | 役割 | 電話番号またはメール。ローカルとこのジョブの証跡に保存されます。",
+    offSupport: "サポートバンドル",
+    offSupportHint: "メディアと正規証跡を含まないJSONです。パス、連絡先、メモ、フィンガープリント、エラー、診断ログは共有前に匿名化されます。",
+    offSupportSaved: "保存しました:",
+    offContacts: "DIT連絡先（任意）", offContactsPlaceholder: "氏名 | 役割 | 電話またはメール", offContactsHint: "1行につき1件: 氏名 | 役割 | 電話またはメール。ローカルに保存され、このジョブの証拠に含まれます。",
     offNotifyDone: "取り込み完了時に通知する",
     offCherryPickWarning: "元のカードまたは撮影フォルダを丸ごと選択してください。個別ファイルの選択には対応していません。混在した個別選択はフォーマット前に要確認です。",
     offFailTitle: "取り込み未完了 — 一部ファイルが失敗しました。カードをフォーマットしないでください",
@@ -528,6 +782,8 @@ const I18N = {
     offReplicas: "件の検証済み複製",
     offSafeActionTitle: "検証済みの複製が2件あります",
     offSafeActionBody: "元のカードをフォーマットしても安全です。カメラまたはディスクユーティリティで消去してください — ProofCat がカード自体に触れることはありません。",
+    offHistSafeNote: "これはジョブ完了時の履歴スナップショットです。カードをフォーマットする前に現在のコピー先を再検証してください。",
+    offReverifyUnsafeNote: "再検証に失敗または中断されました。元のカードをフォーマットしないでください。両方のコピーが再検証されるまで原本を保持してください。",
     offNotSafeNote: "フォーマットしないでください。独立した2つの複製が検証されるまで、元のカードを保管してください。",
     // mode
     modeSimple: "シンプル", modeDit: "DIT",
@@ -612,7 +868,7 @@ function readOffloadContacts() {
   try {
     const value = JSON.parse(localStorage.getItem("offloadContacts") || "[]");
     return Array.isArray(value) ? value : [];
-  } catch (_) { return []; }
+  } catch { return []; }
 }
 function contactsToText(contacts) {
   return contacts.map((contact) => [contact.name, contact.role, contact.contact].map((v) => String(v || "").trim()).join(" | ")).join("\n");
@@ -623,17 +879,60 @@ function parseContacts(text) {
     return { name, role, contact };
   }).filter((contact) => contact.name);
 }
+// A project and an operator outlive one card, so they are remembered. A shoot
+// day, a reel and a note describe the card in the reader right now: they start
+// empty for every new transfer instead of labelling this card with the last one.
+const NOTE_LIMITS = { project: 120, shootDay: 120, reel: 120, operator: 120, note: 2000 };
+const NOTE_FIELD_KEYS = {
+  project: "offNotesProject", shootDay: "offNotesDay", reel: "offNotesReel",
+  operator: "offNotesOperator", note: "offNotesFree",
+};
+function emptyOffloadNotes() {
+  return {
+    project: localStorage.getItem("offloadNotesProject") || "",
+    shootDay: "", reel: "",
+    operator: localStorage.getItem("offloadNotesOperator") || "",
+    note: "",
+  };
+}
 const off = {
   source: "", dests: [], profile: "archiveMax", extras: [],
   contacts: readOffloadContacts(),
+  notes: emptyOffloadNotes(),
   notifyWhenDone: localStorage.getItem("offloadNotifyWhenDone") !== "false",
   advancedOpen: false,
   running: false, paused: false, prog: null, summary: null, verifyReport: null, verifyError: "", evidenceExpanded: false, jobId: "", error: "",
   transferSpeedBps: 0, transferSpeedSample: null,
+  // Job history. `historyOpen` is the list; opening a row loads that job's
+  // saved evidence into `summary`, so history and a finished offload share one
+  // job-centric detail view.
+  historyOpen: false, history: null, historyError: "", historyNote: "", fromHistory: false,
+  // Where the last support bundle was written, so the operator can find the file
+  // they are about to attach.
+  supportPath: "",
+  // Source health card. `healthPath` is the source the report belongs to, so a
+  // stale answer for a previously chosen card is never shown next to a new one.
+  health: null, healthPath: "", healthError: "", healthLoading: false,
+  // Incremental plan. `planKey` is the source+destinations the forecast belongs
+  // to: changing either selection retires the card instead of leaving a plan
+  // that describes a copy nobody is about to start.
+  plan: null, planKey: "", planError: "", planLoading: false,
+  // Archive history read from a destination's ASC MHL chain. `chainPath` is the
+  // folder it describes, so the card always names the archive it belongs to.
+  chain: null, chainPath: "", chainError: "", chainLoading: false, chainRequestId: 0,
+  // Contact sheet. `sheetRoot` is the folder the frames came from, so a page
+  // built for a card is never shown as if it described an archive.
+  sheet: null, sheetRoot: "", sheetPath: "", sheetError: "", sheetLoading: false, sheetRequestId: 0,
 };
 // Сброс в чистую передачу: карты выбираются заново. Настройки отчёта сохраняем.
 function resetOffloadSpeed() { off.transferSpeedBps = 0; off.transferSpeedSample = null; }
-function offResetFresh() { off.source = ""; off.dests = []; off.prog = null; off.summary = null; off.verifyReport = null; off.verifyError = ""; off.evidenceExpanded = false; off.error = ""; off.paused = false; resetOffloadSpeed(); }
+function offResetFresh() { off.source = ""; off.dests = []; off.prog = null; off.summary = null; off.verifyReport = null; off.verifyError = ""; off.evidenceExpanded = false; off.error = ""; off.paused = false; off.fromHistory = false; off.historyNote = ""; off.supportPath = ""; off.notes = emptyOffloadNotes(); offClearHealth(); offClearPlan(); offClearChain(); offClearSheet(); resetOffloadSpeed(); }
+function offClearHealth() { off.health = null; off.healthPath = ""; off.healthError = ""; off.healthLoading = false; }
+function offClearPlan() { off.plan = null; off.planKey = ""; off.planError = ""; off.planLoading = false; }
+function offClearChain() { off.chain = null; off.chainPath = ""; off.chainError = ""; off.chainLoading = false; off.chainRequestId += 1; }
+function offClearSheet() { off.sheet = null; off.sheetRoot = ""; off.sheetPath = ""; off.sheetError = ""; off.sheetLoading = false; off.sheetRequestId += 1; }
+// Identity of the selection a plan describes. Destination order is irrelevant.
+function offPlanKey() { return JSON.stringify([off.source, [...off.dests].sort()]); }
 // The prior UI opened on Netflix. Adopt the common online-delivery guide once, while preserving
 // any other explicit choice (broadcast or a custom profile).
 const SPEC_PROFILE_DEFAULT_VERSION = "youtube-social-v1";
@@ -2040,14 +2339,39 @@ const VERDICT_ICONS = {
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
 };
 
-function verdictHeroHtml(s) {
+function computeSafeToFormatUiState(s, opts = {}) {
+  const warnings = Array.isArray(s?.warnings) ? s.warnings : [];
+  const reverifyFailed = Boolean(opts.verifyError)
+    || Boolean(opts.verifyReport && !opts.verifyReport.summary?.success);
+  const isHistorical = Boolean(opts.fromHistory);
+  const reverifyRunning = Boolean(opts.running);
+  const isSafe = s?.verdict === "SAFE_TO_FORMAT"
+    && s?.safeToFormat !== false
+    && warnings.length === 0
+    && !reverifyFailed
+    && !reverifyRunning
+    && !isHistorical;
+  return { isSafe, reverifyFailed, isHistorical, warnings };
+}
+
+function verdictHeroHtml(s, uiState = null) {
   const map = {
     SAFE_TO_FORMAT: { tone: "safe", icon: "safe", word: "vSafeWord", sub: "vSafeSub" },
     ARCHIVE_VERIFIED: { tone: "neutral", icon: "archive", word: "vArchiveWord", sub: "vArchiveSub" },
     COPY_COMPLETE: { tone: "neutral", icon: "copy", word: "vCopyWord", sub: "vCopySub" },
     FAILED: { tone: "fail", icon: "fail", word: "vFailedWord", sub: "vFailedSub" },
   };
-  const v = map[s.verdict] || map.FAILED;
+  let v = map[s.verdict] || map.FAILED;
+  if (uiState?.reverifyFailed) {
+    v = { tone: "fail", icon: "fail", word: "vFailedWord", sub: "offReverifyUnsafeNote" };
+  } else if (s.verdict === "SAFE_TO_FORMAT" && (!uiState || !uiState.isSafe)) {
+    v = {
+      tone: "neutral",
+      icon: "archive",
+      word: "vNotSafe",
+      sub: uiState?.isHistorical ? "offHistSafeNote" : "offNotSafeNote",
+    };
+  }
   return (
     `<div class="verdict verdict-${v.tone}">
        <svg class="verdict-icon" viewBox="0 0 24 24" fill="none" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">${VERDICT_ICONS[v.icon]}</svg>
@@ -2095,20 +2419,393 @@ function evidenceHtml(s) {
   );
 }
 
+// What the operator wrote on this job, shown next to the evidence and marked as
+// theirs. An unlabelled job shows nothing rather than an empty header.
+function notesCardHtml(s) {
+  const rows = ["project", "shootDay", "reel", "operator", "note"]
+    .map((field) => [field, String(s.notes?.[field] || "").trim()])
+    .filter(([, value]) => value)
+    .map(([field, value]) =>
+      `<div class="off-ev-row"><span class="off-ev-k">${esc(t(NOTE_FIELD_KEYS[field]))}</span><span class="off-ev-v">${esc(value)}</span></div>`)
+    .join("");
+  if (!rows) return "";
+  return `<div class="off-lbl">${esc(t("offNotes"))}</div>
+    <div class="off-evidence">${rows}</div>
+    <div class="off-hint">${esc(t("offNotesTyped"))}</div>`;
+}
+
+// SQLite stores `datetime('now')` in UTC without a zone marker; show it in the
+// operator's local time instead of silently reading UTC as local.
+function fmtJobDate(value) {
+  const normalized = String(value || "").trim().replace(" ", "T");
+  const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized);
+  const parsed = new Date(hasTimezone ? normalized : `${normalized}Z`);
+  return Number.isNaN(parsed.getTime())
+    ? String(value || "")
+    : parsed.toLocaleString(lang === "en" ? undefined : lang);
+}
+
+const HISTORY_VERDICTS = {
+  SAFE_TO_FORMAT: { cls: "off-hist-safe", key: "vSafeWord" },
+  ARCHIVE_VERIFIED: { cls: "off-hist-ok", key: "vArchiveWord" },
+  COPY_COMPLETE: { cls: "off-hist-ok", key: "vCopyWord" },
+  FAILED: { cls: "off-hist-fail", key: "vFailedWord" },
+};
+
+function historyRowHtml(job) {
+  const verdict = HISTORY_VERDICTS[job.verdict];
+  const badge = verdict
+    ? `<span class="off-hist-badge ${verdict.cls}">${esc(t(verdict.key))}</span>`
+    : `<span class="off-hist-badge off-hist-open">${esc(t("offHistoryUnfinished"))}</span>`;
+  const facts = [
+    String(job.project || "").trim(),
+    job.totalFiles ? `${job.totalFiles} ${t("offHistoryFiles")}` : "",
+    job.bytesCopied ? fmtSize(job.bytesCopied) : "",
+    job.destinations.length ? `${job.destinations.length} ${t("offHistoryDests")}` : "",
+    job.failed ? `${job.failed} ${t("offFailed").toLowerCase()}` : "",
+  ].filter(Boolean).join(" · ");
+  return `<div class="off-hist-row">
+      <button class="off-hist-open-btn" data-job="${esc(job.id)}" type="button">
+        <div class="off-hist-head">${badge}<span class="off-hist-name">${esc(job.name || pathBasename(job.sourcePath))}</span></div>
+        <div class="off-hist-path">${esc(job.sourcePath)}</div>
+        <div class="off-hist-meta">${esc(fmtJobDate(job.createdAt))}${facts ? ` · ${esc(facts)}` : ""}</div>
+      </button>
+      <div class="off-hist-actions">
+        ${verdict ? "" : `<button class="off-hist-resume set-btn" data-job="${esc(job.id)}" type="button">${esc(t("offHistoryResume"))}</button>`}
+        <button class="off-hist-support set-btn" data-job="${esc(job.id)}" type="button">${esc(t("offSupport"))}</button>
+        <button class="off-hist-forget set-btn" data-job="${esc(job.id)}" type="button">${esc(t("offHistoryForget"))}</button>
+      </div>
+    </div>`;
+}
+
+const HEALTH_SMART_KEYS = {
+  VERIFIED: "offSmartVerified", WARNING: "offSmartWarning", FAILING: "offSmartFailing",
+  NOT_SUPPORTED: "offSmartNotSupported", UNAVAILABLE: "offSmartUnavailable",
+};
+const HEALTH_READINESS = {
+  READY: { cls: "off-health-ready", key: "offHealthReady" },
+  ATTENTION: { cls: "off-health-attention", key: "offHealthAttention" },
+  AT_RISK: { cls: "off-health-risk", key: "offHealthAtRisk" },
+};
+const HEALTH_FINDING_KEYS = {
+  sourceReadOnly: "offHealthReadOnly", smartFailing: "offHealthSmartFailing",
+  smartWarning: "offHealthSmartWarning", sourceNotPhysical: "offHealthNotPhysical",
+  networkSource: "offHealthNetwork", lastOffloadFailed: "offHealthLastFailed",
+};
+
+// Read-only readiness card. It is advisory: it never gates the Start button, and
+// a green card says nothing about SAFE_TO_FORMAT, which only a finished
+// ArchiveMax job can award.
+function healthCardHtml() {
+  if (!off.source) return "";
+  const head = `<div class="off-lbl">${t("offHealth")}</div>`;
+  if (off.healthLoading) return `${head}<div class="off-health"><div class="off-hint">${esc(t("offHealthChecking"))}</div></div>`;
+  if (off.healthError) {
+    return `${head}<div class="off-health"><div class="off-hint">${esc(t("offHealthError"))}</div>
+      <button id="off-health-recheck" class="set-btn" type="button">${esc(t("offHealthRecheck"))}</button></div>`;
+  }
+  const health = off.health;
+  if (!health || health.path !== off.source) return "";
+  const level = HEALTH_READINESS[health.readiness] || HEALTH_READINESS.ATTENTION;
+  const smartText = [t(HEALTH_SMART_KEYS[health.smart.status] || "offSmartUnavailable"), health.smart.model]
+    .filter(Boolean).join(" · ");
+  const smartLabel = health.smart.source === "Get-Volume HealthStatus" ? t("offHealthVolume") : t("offHealthSmart");
+  const readOnlyText = health.readOnly === true
+    ? t("offHealthYes")
+    : health.readOnly === false ? t("offHealthNo") : t("offHealthUnknown");
+  const rows = [
+    [t("offHealthFs"), health.filesystem],
+    [t("offHealthMount"), health.mountPoint],
+    [t("offHealthWrite"), readOnlyText],
+    [smartLabel, smartText],
+    [t("offHealthLast"), health.lastOffload
+      ? `${health.lastOffload.verdict || health.lastOffload.status} · ${fmtJobDate(health.lastOffload.updatedAt)}`
+      : ""],
+  ].filter(([, value]) => value)
+    .map(([label, value]) => `<div class="off-health-row"><span>${esc(label)}</span><b>${esc(value)}</b></div>`)
+    .join("");
+  const findings = health.findings
+    .map((finding) => `<li class="off-health-${finding.level.toLowerCase()}">${esc(t(HEALTH_FINDING_KEYS[finding.code] || finding.code))}</li>`)
+    .join("");
+  return `${head}
+    <div class="off-health">
+      <div class="off-health-head">
+        <span class="off-health-badge ${level.cls}">${esc(t(level.key))}</span>
+        <span class="off-health-device">${esc(health.volume.deviceType)}</span>
+        <button id="off-health-recheck" class="set-btn" type="button">${esc(t("offHealthRecheck"))}</button>
+      </div>
+      ${rows}
+      ${findings ? `<ul class="off-health-findings">${findings}</ul>` : ""}
+      <div class="off-hint">${esc(t("offHealthHint"))}</div>
+    </div>`;
+}
+
+async function loadSourceHealth(path) {
+  off.healthPath = path; off.health = null; off.healthError = ""; off.healthLoading = true;
+  renderOffload();
+  try {
+    const health = await invoke("offload_source_health", { path });
+    if (off.healthPath === path) off.health = health;
+  } catch (e) {
+    // A probe that fails is a missing card, never a reason to stop an offload.
+    if (off.healthPath === path) off.healthError = String(e);
+  } finally {
+    if (off.healthPath === path) { off.healthLoading = false; renderOffload(); }
+  }
+}
+
+const PLAN_CLASS_KEYS = {
+  NEW: "offPlanNew", CHANGED: "offPlanChanged",
+  MISSING_FROM_SOURCE: "offPlanMissing", ALREADY_ARCHIVED: "offPlanArchived",
+};
+// Files worth naming: the bulk of a re-offload is carried files nobody reads.
+const PLAN_LISTED_CLASSES = ["CHANGED", "NEW", "MISSING_FROM_SOURCE"];
+const PLAN_LIST_LIMIT = 6;
+
+// Incremental plan card. It forecasts a copy and authorizes nothing: the copy
+// engine still hashes each file and skips only identical content, so a stale or
+// wrong plan can cost a wrong estimate but never a missing file.
+function planCardHtml() {
+  if (!off.source || !off.dests.length) return "";
+  const head = `<div class="off-lbl">${t("offPlan")}</div>`;
+  const button = (key) => `<button id="off-plan-check" class="set-btn" type="button">${esc(t(key))}</button>`;
+  // Anything the operator changed since the last run retires the card: a
+  // forecast for another selection must never be read as this one's.
+  const current = off.planKey === offPlanKey();
+  if (current && off.planLoading) return `${head}<div class="off-plan"><div class="off-hint">${esc(t("offPlanChecking"))}</div></div>`;
+  if (current && off.planError) {
+    return `${head}<div class="off-plan"><div class="off-hint">${esc(t("offPlanError"))}</div>${button("offPlanCheck")}</div>`;
+  }
+  if (!off.plan || !current) {
+    return `${head}<div class="off-plan">${button("offPlanCheck")}<div class="off-hint">${esc(t("offPlanHint"))}</div></div>`;
+  }
+  const cards = off.plan.destinations.map((plan) => {
+    const counts = [
+      [t("offPlanNew"), `${plan.summary.newFiles} · ${fmtSize(plan.summary.newBytes)}`],
+      [t("offPlanChanged"), `${plan.summary.changedFiles} · ${fmtSize(plan.summary.changedBytes)}`],
+      [t("offPlanArchived"), `${plan.summary.alreadyArchivedFiles}`],
+      [t("offPlanMissing"), `${plan.summary.missingFromSourceFiles}`],
+      [t("offPlanToCopy"), fmtSize(plan.summary.newBytes + plan.summary.changedBytes)],
+      [t("offPlanGenerations"), plan.archivePresent ? `${plan.generations}` : ""],
+      [t("offPlanLastJob"), plan.lastJob
+        ? `${plan.lastJob.verdict || plan.lastJob.status} · ${fmtJobDate(plan.lastJob.updatedAt)}`
+        : ""],
+    ].filter(([, value]) => value !== "")
+      .map(([label, value]) => `<div class="off-health-row"><span>${esc(label)}</span><b>${esc(value)}</b></div>`)
+      .join("");
+    const listed = plan.entries.filter((entry) => PLAN_LISTED_CLASSES.includes(entry.class));
+    const shown = listed.slice(0, PLAN_LIST_LIMIT)
+      .map((entry) => `<li><span class="off-plan-tag">${esc(t(PLAN_CLASS_KEYS[entry.class] || entry.class))}</span>${esc(entry.relPath)}</li>`)
+      .join("");
+    // Counted from the summary, which stays exact even when the sampled entry
+    // list is truncated.
+    const hidden = plan.summary.newFiles + plan.summary.changedFiles
+      + plan.summary.missingFromSourceFiles - Math.min(listed.length, PLAN_LIST_LIMIT);
+    return `<div class="off-plan">
+      <div class="off-health-head"><span class="off-plan-dest">${esc(pathBasename(plan.destination))}</span></div>
+      ${plan.archivePresent ? "" : `<div class="off-hint">${esc(t("offPlanNoArchive"))}</div>`}
+      ${plan.archiveError && plan.archivePresent ? `<div class="off-hint">${esc(plan.archiveError)}</div>` : ""}
+      ${counts}
+      ${shown ? `<ul class="off-plan-files">${shown}${hidden > 0 ? `<li class="off-plan-more">+${hidden} ${esc(t("offPlanMore"))}</li>` : ""}</ul>` : ""}
+    </div>`;
+  }).join("");
+  return `${head}${cards}
+    <div class="off-plan-foot">
+      <button id="off-plan-check" class="set-btn" type="button">${esc(t("offPlanRecheck"))}</button>
+      <div class="off-hint">${esc(t("offPlanHint"))}</div>
+    </div>`;
+}
+
+const CHAIN_CLASS_KEYS = { ADDED: "offChainAdded", CHANGED: "offChainChanged" };
+const CHAIN_LIST_LIMIT = 6;
+
+// Archive history card. Everything here is read from manifests, so it says what
+// each generation recorded and never that those bytes are still on the disk —
+// that claim belongs to verification alone, which reads them.
+function chainCardHtml() {
+  if (off.chainLoading) return `<div class="off-plan"><div class="off-hint">${esc(t("offChainLoading"))}</div></div>`;
+  if (off.chainError) {
+    return `<div class="off-plan">
+      <div class="off-health-head"><span class="off-plan-dest">${esc(pathBasename(off.chainPath))}</span></div>
+      <div class="off-hint">${esc(t("offChainError"))}</div>
+      <div class="off-hint">${esc(off.chainError)}</div>
+    </div>`;
+  }
+  if (!off.chain) return "";
+  const generations = off.chain.generations.map((generation) => {
+    const stamp = [generation.createdAt ? fmtJobDate(generation.createdAt) : "", generation.process, generation.tool]
+      .filter(Boolean).join(" · ");
+    const counts = [
+      [t("offChainRecorded"), `${generation.summary.recordedFiles} · ${fmtSize(generation.summary.recordedBytes)}`],
+      [t("offChainAdded"), generation.summary.added || ""],
+      [t("offChainChanged"), generation.summary.changed || ""],
+      [t("offChainUnchanged"), generation.summary.unchanged || ""],
+      [t("offChainNotComparable"), generation.summary.notComparable || ""],
+      [t("offChainNotRecorded"), generation.summary.notRecorded || ""],
+    ].filter(([, value]) => value !== "")
+      .map(([label, value]) => `<div class="off-health-row"><span>${esc(label)}</span><b>${esc(String(value))}</b></div>`)
+      .join("");
+    const shown = generation.changes.slice(0, CHAIN_LIST_LIMIT)
+      .map((change) => `<li><span class="off-plan-tag">${esc(t(CHAIN_CLASS_KEYS[change.class] || change.class))}</span>${esc(change.relPath)}</li>`)
+      .join("");
+    // Counted from the summary, which stays exact even when the listing is sampled.
+    const hidden = generation.summary.added + generation.summary.changed
+      - Math.min(generation.changes.length, CHAIN_LIST_LIMIT);
+    return `<div class="off-plan">
+      <div class="off-health-head">
+        <span class="off-plan-dest">${esc(t("offChainGeneration"))} ${generation.generation}</span>
+        ${stamp ? `<span class="off-chain-stamp">${esc(stamp)}</span>` : ""}
+      </div>
+      ${counts}
+      ${shown ? `<ul class="off-plan-files">${shown}${hidden > 0 ? `<li class="off-plan-more">+${hidden} ${esc(t("offChainMore"))}</li>` : ""}</ul>` : ""}
+    </div>`;
+  }).join("");
+  return `<div class="off-lbl">${t("offChain")}</div>
+    <div class="off-plan">
+      <div class="off-health-head"><span class="off-plan-dest">${esc(pathBasename(off.chain.path))}</span></div>
+      <div class="off-health-row"><span>${esc(t("offChainPaths"))}</span><b>${off.chain.totalPaths}</b></div>
+      <div class="off-health-row"><span>${esc(t("offChainChangedPaths"))}</span><b>${off.chain.changedPaths}</b></div>
+    </div>
+    ${generations}
+    <div class="off-plan-foot"><div class="off-hint">${esc(t("offChainHint"))}</div></div>`;
+}
+
+// Contact sheet card. It builds a page of frames for whatever folder is chosen
+// — a card in the reader or an archive on a shuttle. Nothing here is measured:
+// a frame helps a person recognize media, and says nothing about whether a copy
+// matches its source. The counters stay exact for the whole folder even when
+// the page itself stops at its display limit.
+function sheetCardHtml(root) {
+  if (!root) return "";
+  const head = `<div class="off-lbl">${esc(t("offSheet"))}</div>`;
+  const button = (key) => `<button id="off-sheet-build" class="set-btn" type="button" data-root="${esc(root)}">${esc(t(key))}</button>`;
+  if (off.sheetLoading) {
+    return `${head}<div class="off-plan"><div class="off-hint">${esc(t("offSheetBuilding"))}</div></div>`;
+  }
+  if (off.sheetError) {
+    return `${head}<div class="off-plan"><div class="off-hint">${esc(t("offSheetError"))}</div>
+      <div class="off-hint">${esc(off.sheetError)}</div>${button("offSheetBuild")}</div>`;
+  }
+  // A page built for another folder is not this folder's page.
+  if (!off.sheet || off.sheetRoot !== root) {
+    return `${head}<div class="off-plan">${button("offSheetBuild")}<div class="off-hint">${esc(t("offSheetHint"))}</div></div>`;
+  }
+  const s = off.sheet.summary;
+  const rows = [
+    [t("offSheetClips"), `${s.clips} · ${s.files} ${t("offSheetFiles")}`],
+    [t("offSheetRendered"), `${s.rendered}`],
+    [t("offSheetNoDecoder"), s.noDecoder || ""],
+    [t("offSheetNoFrame"), s.noFrame || ""],
+    [t("offSheetTimedOut"), s.timedOut || ""],
+    [t("offSheetSkipped"), s.skipped || ""],
+  ].filter(([, value]) => value !== "")
+    .map(([label, value]) => `<div class="off-health-row"><span>${esc(label)}</span><b>${esc(String(value))}</b></div>`)
+    .join("");
+  return `${head}
+    <div class="off-plan">
+      <div class="off-health-head"><span class="off-plan-dest">${esc(pathBasename(root))}</span></div>
+      ${rows}
+      ${off.sheet.entriesTruncated ? `<div class="off-hint">${esc(t("offSheetTruncated"))}</div>` : ""}
+    </div>
+    <div class="off-plan-foot">
+      <button id="off-sheet-open" class="set-btn" type="button">${esc(t("offSheetOpen"))}</button>
+      ${button("offSheetRebuild")}
+      <div class="off-hint">${esc(t("offSheetTyped"))}</div>
+    </div>`;
+}
+
+// Both the setup screen and a finished job show the card, so the wiring is
+// shared. The build button is disabled while a page is being made: a second
+// click would start a second sweep of the same disk, and the request guard only
+// discards the answer, it cannot stop the decoding.
+function wireContactSheetButtons() {
+  const build = document.getElementById("off-sheet-build");
+  if (build) {
+    build.disabled = off.sheetLoading;
+    build.onclick = () => loadContactSheet(build.dataset.root);
+  }
+  const open = document.getElementById("off-sheet-open");
+  if (open) {
+    open.onclick = () => invoke("offload_open_contact_sheet", { pagePath: off.sheetPath })
+      .catch((e) => { off.sheetError = String(e); renderOffload(); });
+  }
+}
+
+async function loadContactSheet(root) {
+  const requestId = off.sheetRequestId + 1;
+  off.sheetRequestId = requestId; off.sheet = null; off.sheetRoot = root;
+  off.sheetPath = ""; off.sheetError = ""; off.sheetLoading = true; off.error = "";
+  renderOffload();
+  try {
+    const result = await invoke("offload_contact_sheet", { path: root });
+    if (off.sheetRequestId === requestId) { off.sheet = result.sheet; off.sheetPath = result.pagePath; }
+  } catch (e) {
+    // A folder that cannot be read is a missing page; it says nothing about the
+    // media that was copied out of it.
+    if (off.sheetRequestId === requestId) off.sheetError = String(e);
+  } finally {
+    if (off.sheetRequestId === requestId) { off.sheetLoading = false; renderOffload(); }
+  }
+}
+
+async function loadArchiveHistory(path) {
+  const requestId = off.chainRequestId + 1;
+  off.chainRequestId = requestId; off.chainPath = path; off.chain = null; off.chainError = ""; off.chainLoading = true; off.error = "";
+  renderOffload();
+  try {
+    const chain = await invoke("offload_archive_history", { path });
+    if (off.chainRequestId === requestId) off.chain = chain;
+  } catch (e) {
+    // An unreadable chain is a missing card; it says nothing about the media.
+    if (off.chainRequestId === requestId) off.chainError = String(e);
+  } finally {
+    if (off.chainRequestId === requestId) { off.chainLoading = false; renderOffload(); }
+  }
+}
+
+async function loadIncrementalPlan() {
+  const key = offPlanKey();
+  off.planKey = key; off.plan = null; off.planError = ""; off.planLoading = true;
+  renderOffload();
+  try {
+    const plan = await invoke("offload_incremental_plan", { source: off.source, destinations: off.dests });
+    if (off.planKey === key) off.plan = plan;
+  } catch (e) {
+    // A forecast that cannot be built is a missing card, never a blocked copy.
+    if (off.planKey === key) off.planError = String(e);
+  } finally {
+    if (off.planKey === key) { off.planLoading = false; renderOffload(); }
+  }
+}
+
 function renderOffload() {
   const ov = document.getElementById("offload-view");
-  const canVerifyExisting = !off.running && !off.summary;
+  const canVerifyExisting = !off.running && !off.summary && !off.historyOpen && !off.chainLoading;
   const head =
     `<div class="off-head">
        <button id="off-close" type="button">${t("offloadClose")}</button>
-       <div class="off-head-title">${esc(t("offloadTitle"))}</div>
-       ${canVerifyExisting
-         ? `<button id="off-verify-folder" class="off-verify-existing" type="button">${t("offVerifyFolder")}</button>`
-         : `<span aria-hidden="true"></span>`}
+       <div class="off-head-title">${esc(off.historyOpen ? t("offHistoryTitle") : t("offloadTitle"))}</div>
+       <div class="off-head-actions">
+         ${off.running ? "" : `<button id="off-history" class="set-btn${off.historyOpen ? " active" : ""}" type="button" aria-pressed="${off.historyOpen}">${esc(t("offHistory"))}</button>`}
+         ${canVerifyExisting
+           ? `<button id="off-chain-history" class="set-btn" type="button">${esc(t("offChainOpen"))}</button>
+              <button id="off-verify-folder" class="off-verify-existing" type="button">${t("offVerifyFolder")}</button>`
+           : ""}
+       </div>
      </div>`;
   let body = "";
 
-  if (off.running) {
+  if (off.historyOpen) {
+    const rows = (off.history || []).map(historyRowHtml).join("");
+    body =
+      `<div class="off-body">
+         ${off.historyError ? `<div class="card dcp-verdict dcp-fail"><h3>✗ ${esc(off.historyError)}</h3></div>` : ""}
+         ${off.historyNote ? `<div class="off-hint">${esc(off.historyNote)}</div>` : ""}
+         ${off.history === null && !off.historyError ? `<div class="off-hint">…</div>` : ""}
+         ${off.history && !off.history.length ? `<div class="off-hint">${esc(t("offHistoryEmpty"))}</div>` : ""}
+         ${rows}
+       </div>`;
+  } else if (off.running) {
     const p = off.prog || {};
     const taskProgress = offloadTaskProgress(p);
     const phaseKey = { scanning: "offPhaseScanning", sourcePreRead: "offPhaseSourcePreRead", copying: "offPhaseCheckingExisting", copyingData: "offPhaseCopying", destinationVerify: "offPhaseDestinationVerify", repairing: "offPhaseRepairing", repairingData: "offPhaseRepairing", repairReadback: "offPhaseRepairing", manualVerify: "offPhaseManualVerify", mhl: "offPhaseMhl", done: "offPhaseDone" }[p.phase] || "offPhaseScanning";
@@ -2121,20 +2818,26 @@ function renderOffload() {
       ? Math.round(Math.min(1, Math.max(0, Number(p.bytesDone || 0) / Number(p.bytesTotal))) * 100)
       : 0;
     const fileProgress = isWritingFile
-      ? `<div class="off-current-progress"><div class="off-progress-heading"><div class="off-current-label">${esc(currentFileLabel)}</div><div class="off-progress-percent"><b>${filePercent}%</b></div></div><div class="off-bar off-current-bar" aria-label="${esc(`${currentFileLabel}: ${filePercent}%`)}"><div class="off-bar-fill" style="width:${filePercent}%"></div></div><div class="off-progress-detail"><span>${fmtSize(p.bytesDone || 0)} / ${fmtSize(p.bytesTotal || 0)}</span>${speed ? `<span>${esc(speed)}</span>` : ""}</div></div>`
+      ? `<div class="off-current-progress"><div class="off-progress-heading"><div class="off-current-label">${esc(currentFileLabel)}</div><div class="off-progress-percent"><b>${filePercent}%</b></div></div><div class="off-bar off-current-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${filePercent}" aria-label="${esc(currentFileLabel)}"><div class="off-bar-fill" style="width:${filePercent}%"></div></div><div class="off-progress-detail"><span>${fmtSize(p.bytesDone || 0)} / ${fmtSize(p.bytesTotal || 0)}</span>${speed ? `<span>${esc(speed)}</span>` : ""}</div></div>`
       : `<div class="off-progress-detail"><span>${esc(currentFileLabel)}</span></div>`;
     body =
       `<div class="off-body">
-         <div class="off-progress-heading"><div class="off-phase">${t(phaseKey)}${off.paused ? ` · ${t("offPausedTag")}` : ""}</div><div class="off-progress-percent">${t("offOverallProgress")}: <b>${taskProgress.percent}%</b></div></div>
+         <div class="off-progress-heading" aria-live="polite"><div class="off-phase">${t(phaseKey)}${off.paused ? ` · ${t("offPausedTag")}` : ""}</div><div class="off-progress-percent">${t("offOverallProgress")}: <b>${taskProgress.percent}%</b></div></div>
          <div class="off-file">${esc(p.currentFile || "")}</div>
-         <div class="off-bar" aria-label="${esc(`${t("offOverallProgress")}: ${taskProgress.percent}%`)}"><div class="off-bar-fill" style="width:${taskProgress.percent}%"></div></div>
+         <div class="off-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${taskProgress.percent}" aria-label="${esc(t("offOverallProgress"))}"><div class="off-bar-fill" style="width:${taskProgress.percent}%"></div></div>
          ${fileProgress}
          <button id="off-pause" class="set-btn" type="button">${t(off.paused ? "offResume" : "offPause")}</button>
          <button id="off-cancel" class="set-btn" type="button">${t("offCancel")}</button>
        </div>`;
   } else if (off.summary) {
     const s = off.summary;
-    const isSafe = s.verdict === "SAFE_TO_FORMAT";
+    const uiState = computeSafeToFormatUiState(s, {
+      verifyReport: off.verifyReport,
+      verifyError: off.verifyError,
+      fromHistory: off.fromHistory,
+      running: off.running,
+    });
+    const isSafe = uiState.isSafe;
     const errRows = s.failures.map((x) => `<li>✗ ${esc(x.file)} — ${esc(localizeOffloadMessage(x.error))}</li>`).join("");
     const mhlLocations = [...new Map((s.mhlPaths || []).map((mhlPath) => {
       const mhlFolder = mhlPath.replace(/[\\/][^\\/]+$/, "");
@@ -2144,26 +2847,41 @@ function renderOffload() {
     const mhlControl = mhlLocations.length
       ? `<button class="set-btn off-show-mhl" data-mhl-paths="${esc(JSON.stringify(mhlLocations.map(({ mhlPath }) => mhlPath)))}" type="button">${esc(t("offShowMhl"))}</button>`
       : "";
-    const warningRows = (s.warnings || []).map((x) => `<li>⚠ ${esc(localizeOffloadMessage(x))}</li>`).join("");
+    const warningRows = uiState.warnings.map((x) => `<li>⚠ ${esc(localizeOffloadMessage(x))}</li>`).join("");
     const verifyWasCancelled = isCancelledVerification(off.verifyError);
     const verifyResult = off.verifyReport
       ? `<div class="card dcp-verdict ${off.verifyReport.summary.success ? "dcp-pass" : "dcp-fail"} off-reverify-result"><h3>${off.verifyReport.summary.success ? "✓" : "✗"} ${t(off.verifyReport.summary.success ? "offVerifyOk" : "offVerifyFail")}</h3><div class="off-hint">${off.verifyReport.summary.passed} ${t("offVerifyPassed")} · ${off.verifyReport.summary.failed} ${t("offVerifyFailed")} · ${off.verifyReport.summary.missing} ${t("offVerifyMissing")}</div></div>`
       : off.verifyError
         ? `<div class="card dcp-verdict ${verifyWasCancelled ? "dcp-warn" : "dcp-fail"} off-reverify-result"><h3>${verifyWasCancelled ? "•" : "✗"} ${esc(t(verifyWasCancelled ? "offVerifyCancelled" : "offVerifyFail"))}</h3><div class="off-hint">${esc(localizeOffloadMessage(off.verifyError))}</div></div>`
         : "";
+    const actionBlock = isSafe
+      ? `<div class="off-action off-action-safe"><div><div class="off-action-title">${esc(t("offSafeActionTitle"))}</div><div class="off-action-body">${esc(t("offSafeActionBody"))}</div></div></div>`
+      : uiState.reverifyFailed
+        ? `<div class="card dcp-verdict dcp-fail"><div class="off-action-body">${esc(t("offReverifyUnsafeNote"))}</div></div>`
+        : uiState.isHistorical && s.verdict === "SAFE_TO_FORMAT"
+          ? `<div class="off-hint">${esc(t("offHistSafeNote"))}</div>`
+          : "";
     body =
       `<div class="off-body">
-         ${verdictHeroHtml(s)}
+         ${off.fromHistory ? `<button id="off-back-history" class="set-btn off-back-history" type="button">${esc(t("offHistoryBack"))}</button>` : ""}
+         ${off.error ? `<div class="card dcp-verdict dcp-fail"><h3>✗ ${esc(off.error)}</h3></div>` : ""}
+         ${verdictHeroHtml(s, uiState)}
          ${evidenceHtml(s)}
+         ${notesCardHtml(s)}
+         ${sheetCardHtml(mhlLocations[0]?.destination || off.source)}
          <div class="off-summary-stats">${t("offCopied")}: <b>${s.copied}</b> · ${t("offSkipped")}: <b>${s.skipped}</b> · ${t("offFailed")}: <b>${s.failed}</b> · ${t("offBytes")}: <b>${fmtSize(s.bytesCopied)}</b></div>
          ${s.jobId ? `<div class="off-result-verify"><button id="off-reverify" class="set-btn" type="button">${esc(t("offReverify"))}</button><div class="off-hint">${esc(t("offReverifyHint"))}</div>${verifyResult}</div>` : ""}
-         ${isSafe
-           ? `<div class="off-action off-action-safe"><div><div class="off-action-title">${esc(t("offSafeActionTitle"))}</div><div class="off-action-body">${esc(t("offSafeActionBody"))}</div></div></div>`
-           : warningRows ? `<details class="off-warning-details"><summary>${esc(t("offConditions"))}</summary><ul class="off-action-reasons">${warningRows}</ul><div class="off-action-body">${esc(t("offNotSafeNote"))}</div></details>` : ""}
+         ${actionBlock}
+         ${warningRows ? `<details class="off-warning-details" open><summary>${esc(t("offConditions"))}</summary><ul class="off-action-reasons">${warningRows}</ul><div class="off-action-body">${esc(t("offNotSafeNote"))}</div></details>` : ""}
          ${errRows ? `<div class="off-lbl">${t("offErrList")}</div><ul class="dcp-checks">${errRows}</ul>` : ""}
          <div class="off-result-tools${mhlControl ? "" : " off-result-tools-single"}">
            ${mhlControl ? `<div class="off-mhl-locations"><div class="off-lbl">${esc(t("offMhlOut"))}</div>${mhlControl}</div>` : ""}
            <div class="off-report-export"><div class="off-lbl">${t("offExport")}</div><div class="off-export-row"><button class="set-btn off-export" data-format="json" type="button">JSON</button><button class="set-btn off-export" data-format="html" type="button">HTML</button><button class="set-btn off-export" data-format="csv" type="button">CSV</button><button class="set-btn off-export" data-format="txt" type="button">TXT</button></div></div>
+         </div>
+         <div class="off-support">
+           <button id="off-support" class="set-btn" type="button">${esc(t("offSupport"))}</button>
+           <div class="off-hint">${esc(t("offSupportHint"))}</div>
+           ${off.supportPath ? `<div class="off-hint off-support-saved">${esc(t("offSupportSaved"))} ${esc(off.supportPath)}</div>` : ""}
          </div>
          <button id="off-clear" class="loud-btn" type="button" style="margin-top:16px">${t("offClear")}</button>
        </div>`;
@@ -2209,9 +2927,13 @@ function renderOffload() {
          ${off.error ? `<div class="card dcp-verdict dcp-fail"><h3>✗ ${esc(isCancelled ? t("offCancelledTitle") : off.error)}</h3></div>` : ""}
          <div class="off-lbl">${t("offSource")}</div>
          ${srcCard}
+         ${healthCardHtml()}
          <div class="off-lbl">${t("offDests")}</div>
          ${destRows}
          <button id="off-add" class="off-add-dashed" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>${t("offAddDest")}</button>
+         ${planCardHtml()}
+         ${chainCardHtml()}
+         ${sheetCardHtml(off.source)}
          ${off.verifyReport ? `<div class="card dcp-verdict ${off.verifyReport.summary.success ? "dcp-pass" : "dcp-fail"}"><h3>${off.verifyReport.summary.success ? "✓" : "✗"} ${t(off.verifyReport.summary.success ? "offVerifyOk" : "offVerifyFail")}</h3><div class="off-hint">${off.verifyReport.summary.passed} ${t("offVerifyPassed")} · ${off.verifyReport.summary.failed} ${t("offVerifyFailed")} · ${off.verifyReport.summary.missing} ${t("offVerifyMissing")}</div></div>` : ""}
          ${profilePicker}
          <div class="off-mhl-note"><strong>${t("offMhlInfo")}</strong><span>${t("offMhlRequired")}</span></div>
@@ -2221,13 +2943,22 @@ function renderOffload() {
            <div class="off-hint">${t("offExtraHashesHint")}</div>
            <label class="off-switch-row"><span>SHA-256</span><span class="switch"><input class="off-extra" value="sha256" type="checkbox"${off.extras.includes("sha256") ? " checked" : ""}/><span class="switch-track"></span></span></label>
            <label class="off-switch-row"><span>MD5</span><span class="switch"><input class="off-extra" value="md5" type="checkbox"${off.extras.includes("md5") ? " checked" : ""}/><span class="switch-track"></span></span></label>
-           <div class="off-lbl">${t("offContacts")}</div>
-           <textarea id="off-contacts" rows="3" class="spec-input" placeholder="Name | DIT | phone or email">${esc(contactsToText(off.contacts))}</textarea>
+           <div class="off-lbl">${t("offNotes")}</div>
+           <div class="off-notes-grid">
+             ${["project", "shootDay", "reel", "operator"].map((field) =>
+               `<label class="off-notes-field"><span>${esc(t(NOTE_FIELD_KEYS[field]))}</span>
+                  <input class="off-note spec-input" data-note="${field}" type="text" maxlength="${NOTE_LIMITS[field]}" value="${esc(off.notes[field] || "")}"/></label>`).join("")}
+           </div>
+           <label class="off-notes-field"><span>${esc(t("offNotesFree"))}</span>
+             <textarea class="off-note spec-input" data-note="note" rows="2" maxlength="${NOTE_LIMITS.note}">${esc(off.notes.note || "")}</textarea></label>
+           <div class="off-hint">${t("offNotesHint")}</div>
+           <label class="off-notes-field"><span>${t("offContacts")}</span>
+             <textarea id="off-contacts" rows="3" class="spec-input" placeholder="${esc(t("offContactsPlaceholder"))}">${esc(contactsToText(off.contacts))}</textarea></label>
            <div class="off-hint">${t("offContactsHint")}</div>
            <label class="off-switch-row"><span>${t("offNotifyDone")}</span><span class="switch"><input id="off-notify" type="checkbox"${off.notifyWhenDone ? " checked" : ""}/><span class="switch-track"></span></span></label>
          </div>
          <button id="off-start" class="loud-btn off-start" type="button"${off.source && off.dests.length ? "" : " disabled"}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l14 8-14 8V4z"/></svg>${t("offStart")}</button>
-         ${localStorage.getItem("lastOffloadJob") ? `<button id="off-resume-job" class="set-btn" type="button">Resume ${esc(localStorage.getItem("lastOffloadJob"))}</button>` : ""}
+
          <div class="off-hint">${t("offSrcNote")} ${t("offCherryPickWarning")}</div>
        </div>`;
   }
@@ -2236,6 +2967,22 @@ function renderOffload() {
 
   document.getElementById("off-close").onclick = () => { offloadMode = false; render(); };
   const byId = (id) => document.getElementById(id);
+  if (byId("off-history")) byId("off-history").onclick = () => { if (off.historyOpen) closeOffloadHistory(); else openOffloadHistory(); };
+  if (off.historyOpen) {
+    ov.querySelectorAll(".off-hist-open-btn").forEach((button) => {
+      button.onclick = () => openHistoryJob(button.dataset.job);
+    });
+    ov.querySelectorAll(".off-hist-resume").forEach((button) => {
+      button.onclick = () => resumeHistoryJob(button.dataset.job);
+    });
+    ov.querySelectorAll(".off-hist-support").forEach((button) => {
+      button.onclick = () => saveSupportBundle(button.dataset.job, button);
+    });
+    ov.querySelectorAll(".off-hist-forget").forEach((button) => {
+      button.onclick = () => forgetHistoryJob(button.dataset.job);
+    });
+    return;
+  }
   if (off.running) {
     byId("off-pause").onclick = () => {
       off.paused = !off.paused;
@@ -2262,16 +3009,24 @@ function renderOffload() {
         }
       };
     });
+    const supportButton = byId("off-support");
+    if (supportButton) supportButton.onclick = () => saveSupportBundle(off.summary.jobId, supportButton);
     byId("off-clear").onclick = () => { offResetFresh(); renderOffload(); };
     const evidenceToggle = byId("off-evidence-toggle");
     if (evidenceToggle) evidenceToggle.onclick = () => { off.evidenceExpanded = !off.evidenceExpanded; renderOffload(); };
     const reverifyButton = byId("off-reverify");
     if (reverifyButton) reverifyButton.onclick = reverifyCurrentOffload;
+    const backToHistory = byId("off-back-history");
+    if (backToHistory) backToHistory.onclick = openOffloadHistory;
+    wireContactSheetButtons();
   } else {
     byId("off-src").onclick = async () => {
       const p = await invoke("offload_pick_folder");
-      if (p) { off.source = p; off.error = ""; renderOffload(); }
+      if (p) { off.source = p; off.error = ""; loadSourceHealth(p); }
     };
+    if (byId("off-health-recheck")) byId("off-health-recheck").onclick = () => loadSourceHealth(off.source);
+    if (byId("off-plan-check")) byId("off-plan-check").onclick = loadIncrementalPlan;
+    wireContactSheetButtons();
     byId("off-add").onclick = async () => {
       const p = await invoke("offload_pick_folder");
       if (p && !off.dests.includes(p)) { off.dests.push(p); off.error = ""; renderOffload(); }
@@ -2290,7 +3045,17 @@ function renderOffload() {
         off.extras = [...ov.querySelectorAll(".off-extra:checked")].map((item) => item.value);
       };
     });
-    byId("off-contacts").onchange = (e) => {
+    ov.querySelectorAll(".off-note").forEach((field) => {
+      // `oninput`, not `onchange`: a note typed and then started with the mouse
+      // still has to reach the job it describes.
+      field.oninput = (e) => {
+        const key = field.dataset.note;
+        off.notes[key] = e.target.value;
+        if (key === "project") localStorage.setItem("offloadNotesProject", off.notes.project);
+        if (key === "operator") localStorage.setItem("offloadNotesOperator", off.notes.operator);
+      };
+    });
+    byId("off-contacts").oninput = (e) => {
       off.contacts = parseContacts(e.target.value);
       localStorage.setItem("offloadContacts", JSON.stringify(off.contacts));
     };
@@ -2299,15 +3064,10 @@ function renderOffload() {
       localStorage.setItem("offloadNotifyWhenDone", String(off.notifyWhenDone));
     };
     byId("off-start").onclick = startOffload;
-    const resumeButton = byId("off-resume-job");
-    if (resumeButton) resumeButton.onclick = async () => {
-      off.running = true; off.error = ""; off.prog = null; resetOffloadSpeed(); renderOffload();
-      try {
-        off.summary = await invoke("offload_resume", { jobId: localStorage.getItem("lastOffloadJob") });
-      } catch (e) {
-        off.error = String(e);
-      }
-      off.running = false; renderOffload();
+
+    if (byId("off-chain-history")) byId("off-chain-history").onclick = async () => {
+      const path = await invoke("offload_pick_folder");
+      if (path) loadArchiveHistory(path);
     };
     byId("off-verify-folder").onclick = async () => {
       const path = await invoke("offload_pick_folder");
@@ -2323,6 +3083,111 @@ function renderOffload() {
       renderOffload();
     };
   }
+}
+
+async function resumeOffloadJob(jobId) {
+  if (!jobId || off.running) return;
+  off.running = true; off.summary = null; off.error = ""; off.prog = null;
+  off.verifyReport = null; off.verifyError = ""; off.supportPath = "";
+  resetOffloadSpeed(); renderOffload();
+  try {
+    off.summary = await invoke("offload_resume", { jobId });
+    off.jobId = jobId;
+    localStorage.setItem("lastOffloadJob", jobId);
+  } catch (e) {
+    off.error = String(e);
+  }
+  off.running = false; renderOffload();
+}
+
+async function saveSupportBundle(jobId, button) {
+  if (!jobId) return;
+  button.disabled = true;
+  try {
+    // Null means the operator dismissed the save dialog: keep the previous
+    // path instead of implying the bundle was rewritten.
+    const path = await invoke("offload_support_bundle", { jobId });
+    if (path) {
+      if (off.historyOpen) off.historyError = "";
+      else off.error = "";
+      off.supportPath = path;
+      off.historyNote = `${t("offSupportSaved")} ${path}`;
+    }
+  } catch (e) {
+    if (off.historyOpen) off.historyError = String(e);
+    else off.error = String(e);
+  } finally {
+    button.disabled = false;
+    if (offloadMode) renderOffload();
+  }
+}
+
+async function openOffloadHistory() {
+  off.historyOpen = true;
+  off.history = null;
+  off.historyError = "";
+  off.historyNote = "";
+  renderOffload();
+  try {
+    off.history = await invoke("offload_list_jobs", { limit: 200 });
+  } catch (e) {
+    off.history = [];
+    off.historyError = `${t("offHistoryError")} ${String(e)}`;
+  }
+  if (offloadMode) renderOffload();
+}
+
+function closeOffloadHistory() {
+  off.historyOpen = false;
+  renderOffload();
+}
+
+// A history row opens the same job-centric detail view a finished offload shows.
+// Jobs without a saved summary have no verdict to display, so they stay in the
+// list with a resume/forget choice instead of rendering an empty result.
+async function openHistoryJob(jobId) {
+  off.historyError = "";
+  off.historyNote = "";
+  try {
+    const evidence = await invoke("offload_get_job", { jobId });
+    if (!evidence.summary) {
+      off.historyNote = t("offHistoryNoResult");
+      renderOffload();
+      return;
+    }
+    off.summary = evidence.summary;
+    off.jobId = jobId;
+    off.verifyReport = null;
+    off.verifyError = "";
+    off.evidenceExpanded = false;
+    off.supportPath = "";
+    off.fromHistory = true;
+    off.historyOpen = false;
+    logEvent(`offload history opened: ${jobId}`);
+  } catch (e) {
+    off.historyError = String(e);
+  }
+  renderOffload();
+}
+
+async function resumeHistoryJob(jobId) {
+  off.historyOpen = false;
+  off.fromHistory = false;
+  await resumeOffloadJob(jobId);
+}
+
+async function forgetHistoryJob(jobId) {
+  if (!window.confirm(t("offHistoryForgetConfirm"))) return;
+  try {
+    await invoke("offload_delete_job", { jobId });
+    if (localStorage.getItem("lastOffloadJob") === jobId) localStorage.removeItem("lastOffloadJob");
+    logEvent(`offload job forgotten: ${jobId}`);
+  } catch (e) {
+    off.historyError = String(e);
+    renderOffload();
+    return;
+  }
+  await openOffloadHistory();
 }
 
 async function reverifyCurrentOffload() {
@@ -2350,7 +3215,9 @@ async function reverifyCurrentOffload() {
 
 async function startOffload() {
   if (off.running || !off.source || !off.dests.length) return;
-  off.running = true; off.paused = false; off.summary = null; off.error = ""; off.prog = null; resetOffloadSpeed();
+  off.running = true; off.paused = false; off.summary = null; off.error = ""; off.prog = null; off.fromHistory = false;
+  off.verifyReport = null; off.verifyError = ""; off.supportPath = "";
+  resetOffloadSpeed();
   renderOffload();
   logEvent("offload started");
   if (off.notifyWhenDone && "Notification" in window && Notification.permission === "default") {
@@ -2365,6 +3232,7 @@ async function startOffload() {
       profile: off.profile,
       smallFileConcurrency: 1,
       reportContacts: off.contacts,
+      notes: off.notes,
       autoEject: false,
     });
     localStorage.setItem("lastOffloadJob", off.jobId);
@@ -2378,23 +3246,29 @@ async function startOffload() {
 }
 
 listen("offload-progress", (e) => {
+  if (e.payload?.jobId && off.jobId && e.payload.jobId !== off.jobId) return;
   off.prog = e.payload;
   updateOffloadTransferSpeed(e.payload);
   if (offloadMode && off.running) renderOffload();
 });
 listen("offload-complete", (e) => {
+  if (e.payload?.jobId && off.jobId && e.payload.jobId !== off.jobId) return;
   off.summary = e.payload; off.running = false; off.paused = false; resetOffloadSpeed();
   logEvent(`offload done: ${off.summary.copied} copied, ${off.summary.failed} failed`);
   if (off.notifyWhenDone && "Notification" in window && Notification.permission === "granted") {
     const title = "ProofCat";
-    const body = off.summary.verdict === "SAFE_TO_FORMAT"
+    const safeNotify = off.summary.verdict === "SAFE_TO_FORMAT"
+      && off.summary.safeToFormat !== false
+      && (!off.summary.warnings || off.summary.warnings.length === 0);
+    const body = safeNotify
       ? t("offSafeTitle")
       : `${off.summary.verdict}: ${off.summary.failed || 0} ${t("offFailed").toLowerCase()}`;
-    try { new Notification(title, { body }); } catch (_) { /* completion remains visible in the app */ }
+    try { new Notification(title, { body }); } catch { /* completion remains visible in the app */ }
   }
   if (offloadMode) renderOffload();
 });
 listen("offload-error", (e) => {
+  if (e.payload?.jobId && off.jobId && e.payload.jobId !== off.jobId) return;
   off.error = e.payload?.message || String(e.payload); off.running = false; off.paused = false; resetOffloadSpeed();
   if (e.payload?.jobId) localStorage.setItem("lastOffloadJob", e.payload.jobId);
   logEvent(`offload error: ${off.error}`);

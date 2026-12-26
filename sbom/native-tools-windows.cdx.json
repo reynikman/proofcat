@@ -1,0 +1,66 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:7c9487a1-f3a2-49b0-9c41-9d2e6b58f401",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "bom-ref": "pkg:generic/proofcat@0.4.0?arch=x86_64&os=windows",
+      "name": "ProofCat",
+      "version": "0.4.0",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    }
+  },
+  "components": [
+    {
+      "type": "application",
+      "bom-ref": "pkg:generic/ffmpeg@8.0.3?arch=x86_64&os=windows",
+      "name": "FFmpeg",
+      "version": "8.0.3",
+      "hashes": [{ "alg": "SHA-256", "content": "486a5989aa3e10bdcc4859bb5bb891a27ca03ef8ad78bf23da4cf31d739bd5a3" }],
+      "properties": [
+        { "name": "proofcat:artifact", "value": "windows-x64/ffmpeg.exe" },
+        { "name": "proofcat:source-archive-sha256", "value": "6136812ea6d4e68bdba27e33c2a94382711cdf4f8602ffef056ff792bd6f9818" }
+      ],
+      "licenses": [{ "expression": "LGPL-2.1-or-later" }],
+      "externalReferences": [{ "type": "website", "url": "https://ffmpeg.org/" }]
+    },
+    {
+      "type": "application",
+      "bom-ref": "pkg:generic/ffprobe@8.0.3?arch=x86_64&os=windows",
+      "name": "FFprobe",
+      "version": "8.0.3",
+      "hashes": [{ "alg": "SHA-256", "content": "691475525e4de24b56a5023bf1c58b31bb16bec4820d56cbd9997bb2cefa353d" }],
+      "properties": [{ "name": "proofcat:artifact", "value": "windows-x64/ffprobe.exe" }],
+      "licenses": [{ "expression": "LGPL-2.1-or-later" }],
+      "externalReferences": [{ "type": "website", "url": "https://ffmpeg.org/" }]
+    },
+    {
+      "type": "application",
+      "bom-ref": "pkg:generic/exiftool@13.55?arch=x86_64&os=windows",
+      "name": "ExifTool",
+      "version": "13.55",
+      "hashes": [{ "alg": "SHA-256", "content": "377499fc2e27f8a890714c6734440646141bd821ca4c305092bd6b6326b4ff49" }],
+      "properties": [
+        { "name": "proofcat:artifact", "value": "windows-x64/exiftool.exe" },
+        { "name": "proofcat:upstream-archive-sha256", "value": "9fadaf5221dcb07a5d018e21c8529e257917d2fad1fdfc8e64855c4fb73293df" }
+      ],
+      "licenses": [{ "license": { "name": "Artistic-1.0-Perl" } }],
+      "externalReferences": [{ "type": "website", "url": "https://exiftool.org/" }]
+    },
+    {
+      "type": "application",
+      "bom-ref": "pkg:generic/mediainfo@26.05?arch=x86_64&os=windows",
+      "name": "MediaInfo",
+      "version": "26.05",
+      "hashes": [{ "alg": "SHA-256", "content": "30f2828a45a1895b033c3cd7784581033327e7b393033c55f4a03bb15cab0d89" }],
+      "properties": [
+        { "name": "proofcat:artifact", "value": "windows-x64/mediainfo.exe" },
+        { "name": "proofcat:upstream-archive-sha256", "value": "f7f80620ce6d14f4995f0de6f98e3ef18ad29496db01899571152ee3311229f9" }
+      ],
+      "licenses": [{ "license": { "id": "BSD-2-Clause" } }],
+      "externalReferences": [{ "type": "website", "url": "https://mediaarea.net/MediaInfo" }]
+    }
+  ]
+}

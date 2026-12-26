@@ -63,7 +63,7 @@
 |---|---|
 | `SAFE TO FORMAT` 的确切含义是什么？ | [安全契约](docs/offload-guarantees.md) |
 | 复制和验证流程如何工作？ | [技术文档](docs/TECHNICAL.md) |
-| 真机测试结果如何？ | [硬件测试报告](docs/TEST_REPORT.md) |
+| 真机测试结果如何？ | [v0.4.0 release record](docs/release-evidence-v0.4.0.md) · [v0.3.0 hardware report](docs/TEST_REPORT.md) |
 | 系统的边界和限制是什么？ | [威胁模型](docs/threat-model.md) |
 | 与成熟工具相比如何？ | [诚实比较](docs/COMPARISON.md) |
 | 如何构建或贡献？ | [贡献指南](CONTRIBUTING.md) |
