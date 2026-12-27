@@ -15,7 +15,7 @@
 
 <p align="center">
   Free, offline camera-card offload for macOS and Windows.<br>
-  <a href="https://github.com/reynikman/proofcat/releases/tag/v0.3.0"><strong>Download ProofCat 0.3.0</strong></a>
+  <a href="https://github.com/reynikman/proofcat/releases/tag/v0.4.0"><strong>Download ProofCat 0.4.0</strong></a>
   · <a href="docs/TECHNICAL.md">Technical documentation</a>
 </p>
 
@@ -59,9 +59,9 @@ two backups.
 
 ## Get ProofCat
 
-**ProofCat 0.3.0** runs on **macOS Apple Silicon** and **Windows x64**. Download
+**ProofCat 0.4.0** runs on **macOS Apple Silicon** and **Windows x64**. Download
 the installer for your platform from the
-[release page](https://github.com/reynikman/proofcat/releases/tag/v0.3.0).
+[release page](https://github.com/reynikman/proofcat/releases/tag/v0.4.0).
 
 macOS may show a Gatekeeper prompt and Windows may show a SmartScreen prompt on
 first launch because the current release is not Apple-notarized or

@@ -15,7 +15,7 @@
 
 <p align="center">
   面向 macOS 和 Windows 的免费离线拍摄卡备份工具。<br>
-  <a href="https://github.com/reynikman/proofcat/releases/tag/v0.3.0"><strong>下载 ProofCat 0.3.0</strong></a>
+  <a href="https://github.com/reynikman/proofcat/releases/tag/v0.4.0"><strong>下载 ProofCat 0.4.0</strong></a>
   · <a href="docs/TECHNICAL.md">技术文档（英文）</a>
 </p>
 
@@ -48,8 +48,8 @@
 
 ## 获取 ProofCat
 
-**ProofCat 0.3.0** 支持 **Apple Silicon Mac** 和 **Windows x64**。请在
-[发布页面](https://github.com/reynikman/proofcat/releases/tag/v0.3.0)下载对应安装程序。
+**ProofCat 0.4.0** 支持 **Apple Silicon Mac** 和 **Windows x64**。请在
+[发布页面](https://github.com/reynikman/proofcat/releases/tag/v0.4.0)下载对应安装程序。
 
 首次启动时，macOS 可能显示 Gatekeeper 提示，Windows 可能显示 SmartScreen 提示；
 当前版本尚未完成 Apple notarization 或 Windows Authenticode 签名。发布页面提供校验和与签名，

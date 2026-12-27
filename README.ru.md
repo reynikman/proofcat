@@ -15,7 +15,7 @@
 
 <p align="center">
   Бесплатный офлайн-инструмент для копирования съёмочных карт на macOS и Windows.<br>
-  <a href="https://github.com/reynikman/proofcat/releases/tag/v0.3.0"><strong>Скачать ProofCat 0.3.0</strong></a>
+  <a href="https://github.com/reynikman/proofcat/releases/tag/v0.4.0"><strong>Скачать ProofCat 0.4.0</strong></a>
   · <a href="docs/TECHNICAL.md">Техническая документация (английский)</a>
 </p>
 
@@ -50,8 +50,8 @@
 
 ## Скачать ProofCat
 
-**ProofCat 0.3.0** работает на **macOS Apple Silicon** и **Windows x64**. Скачайте
-нужный установщик на [странице релиза](https://github.com/reynikman/proofcat/releases/tag/v0.3.0).
+**ProofCat 0.4.0** работает на **macOS Apple Silicon** и **Windows x64**. Скачайте
+нужный установщик на [странице релиза](https://github.com/reynikman/proofcat/releases/tag/v0.4.0).
 
 При первом запуске macOS может показать Gatekeeper, а Windows — SmartScreen:
 текущий релиз ещё не notarized у Apple и не имеет Windows Authenticode-подписи.

@@ -15,7 +15,7 @@
 
 <p align="center">
   macOS と Windows 向けの、無料・オフラインのカメラカードオフロードツール。<br>
-  <a href="https://github.com/reynikman/proofcat/releases/tag/v0.3.0"><strong>ProofCat 0.3.0 をダウンロード</strong></a>
+  <a href="https://github.com/reynikman/proofcat/releases/tag/v0.4.0"><strong>ProofCat 0.4.0 をダウンロード</strong></a>
   · <a href="docs/TECHNICAL.md">技術ドキュメント（英語）</a>
 </p>
 
@@ -49,8 +49,8 @@
 
 ## ProofCat を入手する
 
-**ProofCat 0.3.0** は **Apple Silicon Mac** と **Windows x64** に対応しています。
-[リリースページ](https://github.com/reynikman/proofcat/releases/tag/v0.3.0)から必要なインストーラを入手してください。
+**ProofCat 0.4.0** は **Apple Silicon Mac** と **Windows x64** に対応しています。
+[リリースページ](https://github.com/reynikman/proofcat/releases/tag/v0.4.0)から必要なインストーラを入手してください。
 
 初回起動時に macOS は Gatekeeper、Windows は SmartScreen の警告を表示することがあります。
 現在のリリースは Apple notarization および Windows Authenticode 署名をまだ行っていません。

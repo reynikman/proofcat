@@ -6,7 +6,11 @@ This document is the single provenance and qualification record for ProofCat
 
 ## Release status and build provenance
 
-- **Target release:** `v0.4.0` (macOS Apple Silicon + Windows 11 x64).
+- **Publication outcome:** **v0.4.0 is published** (`2026-12-27`) at
+  [`reynikman/proofcat v0.4.0`](https://github.com/reynikman/proofcat/releases/tag/v0.4.0)
+  (public GitHub tag commit `c3583e339fbf0a84b8bc5a9a5ad2d9ac7a6393ae`, 10
+  release assets including Tauri updater `.sig` files, `SHA256SUMS-*`, and
+  verified `latest.json`).
 - **Artifact build commit (both platforms):** `783d8e6531e614c084494c555bb92fe5a715ad50`.
 - **Documentation / release-record boundary:** this record is committed on top
   of `783d8e6531e614c084494c555bb92fe5a715ad50` without modifying any runtime,
@@ -36,12 +40,15 @@ Note on `npm audit`: ProofCat ships zero runtime npm dependencies. The 11
 transitive advisories reported by `npm audit` belong solely to `devDependencies`
 (ESLint / Tauri CLI build tooling) and are not bundled into the application.
 
-## Built unsigned release artifacts (`783d8e6531e614c084494c555bb92fe5a715ad50`)
+## Built and signed release artifacts (`783d8e6531e614c084494c555bb92fe5a715ad50`)
 
 Both platform sets were built with `--no-sign` and `--remap-path-prefix` from
-`783d8e6531e614c084494c555bb92fe5a715ad50`; Tauri updater signatures (`.sig`)
-and `latest.json` are generated on the owner's Mac immediately before GitHub
-Release publication.
+`783d8e6531e614c084494c555bb92fe5a715ad50`. Tauri updater signatures
+(`ProofCat.app.tar.gz.sig`, `ProofCat_0.4.0_x64-setup.exe.sig`,
+`ProofCat_0.4.0_x64_en-US.msi.sig`) were generated locally on the owner's Mac,
+cryptographically verified against the public key in `src-tauri/tauri.conf.json`
+(key ID `ca489b45bcbf4869`), and published with `latest.json` and platform
+`SHA256SUMS` manifests.
 
 | Platform | Artifact | Size | SHA-256 |
 |---|---|---|---|
